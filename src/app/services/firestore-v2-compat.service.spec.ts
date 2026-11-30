@@ -70,6 +70,24 @@ describe('Firestore compatibility month-scoped reads', () => {
     expect(afs.doc).not.toHaveBeenCalled();
   });
 
+  it('uses the switched payroll ledger over older projections and preserves performance history', async () => {
+    const employeePath = 'users/site-a/employees/employee-a';
+    const { service } = createService({
+      [`${employeePath}/firestoreV2ReadMonths/2026-09`]: {
+        maps: { payments: { stale: '999' }, dailyPoints: { '9-1-2026': '8' } },
+        arrays: { receipts: { old: { ordinal: 0, value: 'wrong-receipt' } } },
+      },
+    }, { readFromV2: true, readKinds: ['employee'] });
+    const ledger = { payments: { actual: '100' }, receipts: ['right-receipt'], paymentsPicturePath: ['right-invoice'] };
+    const result = await firstValueFrom(service.hydrateDocument(employeePath, { payrollLedger: ledger }, '2026-09'));
+    expect((result as any).payments).toEqual({ actual: '100' });
+    expect((result as any).receipts).toEqual(['right-receipt']);
+    expect((result as any).dailyPoints).toEqual({ '9-1-2026': '8' });
+    const disabled = createService({}, { readFromV2: false }).service;
+    const raw = await firstValueFrom(disabled.hydrateDocument(employeePath, { payrollLedger: ledger }));
+    expect((raw as any).paymentsPicturePath).toEqual(['right-invoice']);
+  });
+
   it('keeps existing full-history callers on their original collection reader', async () => {
     const { service, afs } = createService({});
     await firstValueFrom(service.hydrateDocument(path, {}));

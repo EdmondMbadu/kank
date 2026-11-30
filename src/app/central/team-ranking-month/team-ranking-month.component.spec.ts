@@ -1,7 +1,8 @@
 import { TeamRankingMonthComponent } from './team-ranking-month.component';
 import { EmployeePageComponent } from 'src/app/shrink/employee-page/employee-page.component';
-import { of, Subject } from 'rxjs';
+import { BehaviorSubject, of, Subject } from 'rxjs';
 import { TimeService } from 'src/app/services/time.service';
+import { rotationPayrollTransferFields } from 'src/app/utils/rotation-payroll-transfer.util';
 
 describe('TeamRankingMonthComponent', () => {
   function createComponent() {
@@ -657,6 +658,61 @@ describe('TeamRankingMonthComponent', () => {
       const payment = component.latestPayrollPaymentHistory(row).find((entry) => entry.kind === 'paiement')!;
       expect(component.payrollHistoryReceiptUrl(row, payment)).toBe('home-payment-receipt');
       expect(component.payrollHistoryInvoiceUrl(row, payment)).toBe('home-payment-invoice');
+    });
+
+    it('switches the one payroll row to the current site while retaining amounts, signatures and ranking', async () => {
+      const { component, source, rotation, data } = scenario();
+      const row = component.payrollRows[0];
+      expect(component.payrollLocationSwitch(row)?.targetLabel).toBe('UPN');
+      data.switchRotationPayrollLocation = jasmine.createSpy('switchRotationPayrollLocation').and.resolveTo([
+        { ownerUid: 'home', employeeUid: 'original', fields: {
+          rotationPayrollLocation: { ownerUid: 'upn', employeeUid: 'rotation' },
+          payrollSigningDisabled: true, paymentCheckVisible: 'false', checkVisible: 'false' } },
+        { ownerUid: 'upn', employeeUid: 'rotation', fields: {
+          ...rotationPayrollTransferFields(source), payrollSigningDisabled: false } },
+      ]);
+      await component.switchPayrollLocation(row);
+      expect(data.switchRotationPayrollLocation).toHaveBeenCalledWith(rotation,
+        jasmine.arrayContaining([source, rotation]), true);
+      expect(component.payrollRows).toHaveSize(1);
+      const moved = component.payrollRows[0];
+      expect(moved.employee).toBe(rotation);
+      expect(moved.locationLabel).toBe('UPN');
+      expect(moved.net).toBe(109);
+      expect(moved.employee.paidPaymentThisMonth).toBeTrue();
+      expect(moved.salaryRemaining).toBe(0);
+      expect(component.payrollPaymentVisible(moved.employee)).toBeTrue();
+      expect(component.rankingPaymentLocationLabel(rotation)).toBe('UPN');
+      expect(component.payrollLocationSwitch(moved)?.targetLabel).toBe('Matadikibala');
+      expect(component.payrollLocationSwitch(moved)?.useCurrentLocation).toBeFalse();
+      expect(component.payrollRowIsOpen(moved)).toBeTrue();
+      expect(component.currentPerformancePercent).toBe(85);
+      expect(rotation.isRotation).toBeTrue();
+      expect(rotation.rotationSourceEmployeeId).toBe('original');
+      const payment = component.latestPayrollPaymentHistory(moved).find((entry) => entry.kind === 'paiement')!;
+      expect(component.payrollHistoryReceiptUrl(moved, payment)).toBe('home-payment-receipt');
+      expect(component.payrollHistoryInvoiceUrl(moved, payment)).toBe('home-payment-invoice');
+      await component.setPayrollPaymentVisible(moved, false);
+      expect(data.updateEmployeeFieldsForUser).toHaveBeenCalledWith('upn', 'rotation', { paymentCheckVisible: 'false' });
+    });
+
+    it('leaves payroll and controls at the original site after a failed switch', async () => {
+      const { component, source, data } = scenario();
+      data.switchRotationPayrollLocation = jasmine.createSpy('switch').and.rejectWith(new Error('offline'));
+      await component.switchPayrollLocation(component.payrollRows[0]);
+      expect(component.payrollRows[0].employee).toBe(source);
+      expect(component.payrollRows[0].locationLabel).toBe('Matadikibala');
+      expect(source.paymentCheckVisible).toBe('true');
+      expect(source.rotationPayrollLocation).toBeUndefined();
+      expect(component.payrollLocationError).toBe('offline');
+      expect(component.payrollLocationSavingKey).toBe('');
+    });
+
+    it('offers no location switch for ordinary employees or permanent affectations', () => {
+      const { component, rotation, refresh } = scenario();
+      rotation.isRotation = false;
+      refresh([rotation]);
+      expect(component.payrollLocationSwitch(component.payrollRows[0])).toBeNull();
     });
 
     it('ignores stale payment evidence copied into a rotation', () => {
@@ -1556,6 +1612,76 @@ describe('TeamRankingMonthComponent', () => {
       (tile) => tile.employee.uid === 'active'
     );
     expect(activeTile?.total).toBe(2);
+  });
+
+  it('refreshes Ruth’s November payroll when management thresholds arrive after employees', () => {
+    jasmine.clock().mockDate(new Date('2026-11-30T12:00:00Z'));
+    const { component, auth } = createComponent();
+    auth.isAdmninistrator = true;
+    const visible = new BehaviorSubject(600000);
+    const deduction = new BehaviorSubject(600000);
+    auth.weeklyPaymentTarget$ = visible.asObservable();
+    auth.weeklyDeductionTarget$ = deduction.asObservable();
+    auth.resolveWeeklyPaymentTargetForDate.and.callFake(() => visible.value);
+    auth.resolveWeeklyDeductionTargetForDate.and.callFake(() => deduction.value);
+    const ruth: any = {
+      uid: 'ruth', firstName: 'Ruth', lastName: 'Luyeye', role: 'Manager',
+      paymentConfiguredMonthKey: '2026-10', paymentAmount: '100', paymentBankFee: '8', paymentIncreaseYears: '20',
+      tempUser: { uid: 'masangambila', firstName: 'Masangambila', dailyReimbursement: {
+        '11-2-2026': '45000', '11-3-2026': '90000', '11-4-2026': '55000',
+        '11-5-2026': '85500', '11-6-2026': '100500', '11-7-2026': '234500',
+        '11-9-2026': '5000', '11-10-2026': '82000', '11-11-2026': '25000',
+        '11-12-2026': '25000', '11-13-2026': '52500', '11-14-2026': '410500',
+        '11-16-2026': '10000', '11-17-2026': '5000', '11-18-2026': '5000',
+        '11-19-2026': '22500', '11-20-2026': '150000', '11-21-2026': '208000',
+        '11-23-2026': '10000', '11-24-2026': '25500', '11-25-2026': '5000',
+        '11-26-2026': '50000', '11-27-2026': '75000', '11-28-2026': '236000',
+      } },
+    };
+    component.allEmployees = [ruth];
+    component.allEmployeesAll = [ruth];
+    spyOn<any>(component, 'loadEmployeeCreditTransportReceiptsForPayroll');
+    (component as any).observePayrollTargetSettings();
+    expect(component.payrollRows[0].objective).toBe(4);
+    expect(component.payrollRows[0].objectiveBonus).toBe(2);
+    expect(component.payrollRows[0].net).toBe(126);
+    visible.next(1200000);
+    deduction.next(900000);
+    const row = component.payrollRows[0];
+    expect(row.objectiveDeductions.map((item) => item.amount)).toEqual([3, 3, 5, 5]);
+    expect(row.objective).toBe(16);
+    expect(row.objectiveBonus).toBe(0);
+    expect(row.net).toBe(112);
+    expect(ruth.paymentConfiguredMonthKey).toBe('2026-10');
+    (component as any).observePayrollTargetSettings();
+    expect(visible.observers.length).toBe(1);
+    expect(deduction.observers.length).toBe(1);
+    component.ngOnDestroy();
+    expect(visible.observers.length).toBe(0);
+    expect(deduction.observers.length).toBe(0);
+  });
+
+  it('applies 900K deductions and a separate 1.2M bonus minimum to all November teams', () => {
+    jasmine.clock().mockDate(new Date('2026-11-30T12:00:00Z'));
+    const { component } = createComponent();
+    const teams = [
+      { name: 'Pumbu', weeks: [1132500, 1034500, 935500, 1011250], expected: 0 },
+      { name: 'Badiadingi', weeks: [196500, 170000, 230000, 239500], expected: 30 },
+      { name: 'Masangambila', weeks: [610500, 600000, 400500, 401500], expected: 16 },
+      { name: 'Regi', weeks: [125000, 195000, 55000, 176000], expected: 33 },
+      { name: 'Barre', weeks: [245000, 240000, 206000, 216250], expected: 28 },
+      { name: 'Matadikibala', weeks: [800000, 1047500, 717500, 700000], expected: 5 },
+      { name: 'Delvaux', weeks: [546000, 481500, 107500, 480000], expected: 22 },
+      { name: 'Mitendi', weeks: [220000, 278000, 250500, 324500], expected: 27 },
+      { name: 'UPN', weeks: [89000, 65000, 40000, 155000], expected: 35 },
+    ];
+    teams.forEach((team) => {
+      const row = (component as any).buildPayrollBreakdownRow({ role: 'Manager',
+        tempUser: { dailyReimbursement: Object.fromEntries(team.weeks.map((total, index) =>
+          [`11-${2 + index * 7}-2026`, total])) } });
+      expect(row.objective).withContext(team.name).toBe(team.expected);
+      expect(row.objectiveBonus).withContext(team.name).toBe(0);
+    });
   });
 
   it('keeps the visible objective but calculates payroll from the internal threshold', () => {

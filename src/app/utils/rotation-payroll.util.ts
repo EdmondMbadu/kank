@@ -3,7 +3,8 @@ import { Employee } from '../models/employee';
 export type RotationPayrollIssue =
   | 'missing-source'
   | 'ambiguous-source'
-  | 'cyclic-source';
+  | 'cyclic-source'
+  | 'invalid-payroll-location';
 
 export interface RotationPayrollResolution {
   employee: Employee | null;
@@ -16,12 +17,35 @@ const name = (employee: Employee): string =>
   [employee.firstName, employee.middleName, employee.lastName]
     .filter(Boolean).join(' ').trim().replace(/\s+/g, ' ').toLowerCase();
 
-/** Only temporary rotations delegate payroll. Never change ranking membership,
- * merge payment histories, or select a source by an unqualified document UID.
+/** Only temporary rotations delegate payroll. Never change ranking membership
+ * or select a source by an unqualified document UID.
+ */
+export function resolveRotationPayrollEmployee(
+  employee: Employee,
+  records: readonly Employee[],
+  fallbackOwnerUid = ''
+): RotationPayrollResolution {
+  const original = resolveOriginalRotationPayrollEmployee(employee, records, fallbackOwnerUid);
+  if (!original.employee || employee.isRotation !== true) return original;
+  const selected = original.employee.rotationPayrollLocation;
+  if (!selected) return original;
+  const target = records.find((record) => record.uid === selected.employeeUid &&
+    text(record.tempUser?.uid || fallbackOwnerUid) === selected.ownerUid);
+  if (!target) return { employee: null, issue: 'invalid-payroll-location' };
+  const targetOriginal = resolveOriginalRotationPayrollEmployee(target, records, fallbackOwnerUid);
+  if (!targetOriginal.employee || targetOriginal.employee.uid !== original.employee.uid ||
+      text(targetOriginal.employee.tempUser?.uid || fallbackOwnerUid) !==
+        text(original.employee.tempUser?.uid || fallbackOwnerUid)) {
+    return { employee: null, issue: 'invalid-payroll-location' };
+  }
+  return { employee: target };
+}
+
+/** Resolve identity independently of the administrator's chosen payment site.
  * Follow the complete source chain so a second rotation keeps the original payee.
  * Legacy matching is restricted to the declared source location and must be unique.
  */
-export function resolveRotationPayrollEmployee(
+export function resolveOriginalRotationPayrollEmployee(
   employee: Employee,
   records: readonly Employee[],
   fallbackOwnerUid = ''

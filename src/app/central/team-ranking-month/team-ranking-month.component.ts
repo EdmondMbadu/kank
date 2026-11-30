@@ -22,7 +22,7 @@ import {
 } from 'src/app/services/performance-metric-settings.service';
 import { DataService } from 'src/app/services/data.service';
 import exifr from 'exifr';
-import { firstValueFrom, from, Subscription, timeout } from 'rxjs';
+import { firstValueFrom, from, merge, Subscription, timeout } from 'rxjs';
 import { AngularFirestore } from '@angular/fire/compat/firestore';
 import { AngularFireFunctions } from '@angular/fire/compat/functions';
 import { AngularFireStorage } from '@angular/fire/compat/storage';
@@ -52,6 +52,7 @@ import { defaultPayrollPeriod, employeeForPayrollPeriod, parsePayrollPeriod, pay
 import { dedupeTrophyHistoryEmployees } from 'src/app/utils/trophy-history-employees.util';
 import {
   resolveRotationPayrollEmployee,
+  resolveOriginalRotationPayrollEmployee,
   RotationPayrollIssue,
 } from 'src/app/utils/rotation-payroll.util';
 import {
@@ -526,6 +527,9 @@ export class TeamRankingMonthComponent implements OnDestroy {
   paidEmployeesMonth: any[] = [];
   payrollRows: PayrollBreakdownRow[] = [];
   rotationPayrollIssues: Array<{ employee: Employee; issue: RotationPayrollIssue }> = [];
+  payrollLocationSavingKey = '';
+  payrollLocationError = '';
+  payrollLocationMessage = '';
   payrollSearchTerm = '';
   payrollBankFilter: '' | 'rawbank' | 'equity' = '';
   payrollPaidFilter: '' | 'paid' | 'unpaid' = '';
@@ -3216,6 +3220,57 @@ export class TeamRankingMonthComponent implements OnDestroy {
     return this.payrollBankSavingKey === this.payrollRowKey(row);
   }
 
+  payrollLocationSwitch(row: PayrollBreakdownRow): {
+    rotation: Employee; useCurrentLocation: boolean; targetLabel: string;
+  } | null {
+    const rotations = this.allEmployees.filter((employee) => employee.isRotation === true &&
+      this.employeeRecordKey(this.payrollEmployeeForRepresentative(employee) || {}) ===
+        this.employeeRecordKey(row.employee));
+    if (rotations.length !== 1) return null;
+    const rotation = rotations[0];
+    const original = resolveOriginalRotationPayrollEmployee(
+      rotation, this.allEmployeesAll, this.auth.currentUser?.uid
+    ).employee;
+    if (!original) return null;
+    const useCurrentLocation = this.employeeRecordKey(row.employee) !== this.employeeRecordKey(rotation);
+    return { rotation, useCurrentLocation,
+      targetLabel: this.getPayrollLocationLabel(useCurrentLocation ? rotation : original) };
+  }
+
+  async switchPayrollLocation(row: PayrollBreakdownRow): Promise<void> {
+    if (!this.auth.isAdmninistrator || this.payrollLocationSavingKey || this.payrollEditSaving) return;
+    const selection = this.payrollLocationSwitch(row);
+    if (!selection) return;
+    this.payrollLocationSavingKey = this.payrollRowKey(row);
+    this.payrollLocationError = '';
+    this.payrollLocationMessage = '';
+    try {
+      const records = this.logicalEmployeeGroupsByRepresentativeKey.get(
+        this.employeeRecordKey(selection.rotation)
+      ) || [];
+      const updates = await this.data.switchRotationPayrollLocation(
+        selection.rotation, records, selection.useCurrentLocation
+      );
+      updates.forEach((update) => {
+        const employee = this.allEmployeesAll.find((item) => item.uid === update.employeeUid &&
+          (item.tempUser?.uid || this.auth.currentUser?.uid) === update.ownerUid);
+        if (employee) Object.assign(employee, update.fields);
+      });
+      this.closePayrollEdit();
+      this.filterAndInitializeEmployees(this.allEmployeesAll, this.currentClients);
+      this.recomputePayrollRowsForAdmin();
+      const next = this.payrollRows.find((candidate) => candidate.employee.uid ===
+        this.payrollEmployeeForRepresentative(selection.rotation)?.uid &&
+        candidate.locationLabel === selection.targetLabel);
+      this.payrollControlRowKey = next ? this.payrollRowKey(next) : '';
+      this.payrollLocationMessage = `Lieu de paiement : ${selection.targetLabel}. Paie et historique conservés.`;
+    } catch (error) {
+      this.payrollLocationError = error instanceof Error ? error.message : 'Impossible de changer le lieu de paiement.';
+    } finally {
+      this.payrollLocationSavingKey = '';
+    }
+  }
+
   payrollRowIsEditing(row: PayrollBreakdownRow): boolean {
     return this.payrollEditRowKey === this.payrollRowKey(row);
   }
@@ -4982,6 +5037,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
   totalHouse: string = '0';
   allUsers: User[] = [];
   ngOnInit(): void {
+    this.observePayrollTargetSettings();
     this.habitualDayTimer = setInterval(() => {
       const day = pointBusinessDay();
       if (day === this.habitualLastDay) return;
@@ -5031,6 +5087,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
     this.presenceAnalyticsDestroyed = true;
     if (this.habitualDayTimer) clearInterval(this.habitualDayTimer);
     this.rankingUsersSub?.unsubscribe();
+    this.payrollTargetSettingsSub?.unsubscribe();
     this.rankingEmployeeSubs.forEach((sub) => sub.unsubscribe());
     this.rankingEmployeeSubs = [];
     this.rankingAggregationVersion += 1;
@@ -5046,6 +5103,16 @@ export class TeamRankingMonthComponent implements OnDestroy {
     this.moneyPolicySubs.forEach((sub) => sub.unsubscribe());
     this.moneyPolicySubs = [];
     this.performanceMetricSettingsSub?.unsubscribe();
+  }
+
+  private observePayrollTargetSettings(): void {
+    this.payrollTargetSettingsSub?.unsubscribe();
+    // Employees can arrive before management's dated thresholds. Rebuild only
+    // payroll when either threshold arrives/changes; never keep startup totals.
+    this.payrollTargetSettingsSub = merge(
+      this.auth.weeklyPaymentTarget$,
+      this.auth.weeklyDeductionTarget$
+    ).subscribe(() => this.recomputePayrollRowsForAdmin());
   }
 
   private listenToMoneyAvailabilityPolicies(): void {
@@ -5993,6 +6060,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
 
   private rankingEmployeeSubs: Subscription[] = [];
   private rankingUsersSub?: Subscription;
+  private payrollTargetSettingsSub?: Subscription;
   private rankingOwners: User[] = [];
   private rankingOwnerEmployees = new Map<string, Employee[]>();
   private rankingFailedOwners = new Set<string>();
@@ -6255,6 +6323,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
   rotationPayrollIssueLabel(issue: RotationPayrollIssue): string {
     if (issue === 'ambiguous-source') return 'plusieurs sources ou identifiants contradictoires';
     if (issue === 'cyclic-source') return 'liens de rotation circulaires';
+    if (issue === 'invalid-payroll-location') return 'lieu de paiement sélectionné introuvable ou incohérent';
     return 'employé ou site d’origine introuvable';
   }
 

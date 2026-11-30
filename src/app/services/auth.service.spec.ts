@@ -230,7 +230,38 @@ describe('AuthService independent point expectations', () => {
     expect(payload.clients).toEqual([]);
     expect(payload.canonicalEmployeeId).toBe('source-agent');
     expect(payload.rotationSourceEmployeeId).toBe('source-agent');
+    expect(payload.payrollSigningDisabled).toBeTrue();
+    expect(payload.payrollSigningLocation).toEqual({ ownerUid: 'source', employeeUid: 'source-agent' });
     expect(source.expectedPoints['9-17-2026']).toBe(10);
+  });
+});
+
+describe('AuthService permanent payroll assignments', () => {
+  it('clears the rotation signing block when converting a rotation to a permanent affectation', async () => {
+    const set = jasmine.createSpy('set').and.resolveTo();
+    const service = Object.create(AuthService.prototype) as AuthService;
+    Object.assign(service, { afs: { doc: () => ({
+      get: () => of({ exists: true, data: () => ({ isRotation: true, payrollSigningDisabled: true }) }), set,
+    }) } });
+    await service.convertRotationToDefinitive('site', 'employee');
+    expect(set).toHaveBeenCalledWith({ isRotation: false, payrollSigningDisabled: false,
+      payrollSigningLocation: null, rotationPayrollLocation: null }, { merge: true });
+  });
+
+  it('does not inherit a former rotation payment block or override on a permanent affectation', async () => {
+    const source = { uid: 'source', isRotation: true, payrollSigningDisabled: true,
+      rotationPayrollLocation: { ownerUid: 'old', employeeUid: 'old' },
+      payrollSigningLocation: { ownerUid: 'old', employeeUid: 'old' } };
+    const set = jasmine.createSpy('set').and.resolveTo();
+    const service = Object.create(AuthService.prototype) as AuthService;
+    Object.assign(service, { afs: { createId: () => 'new', doc: (path: string) =>
+      path === 'users/source/employees/source' ? { valueChanges: () => of(source) } : { set } } });
+    await service.copyEmployeeToLocation('source', 'source', 'new-site', false);
+    const fields = set.calls.mostRecent().args[0];
+    expect(fields.payrollSigningDisabled).toBeFalse();
+    expect(fields.payrollSigningLocation).toBeNull();
+    expect(fields.rotationPayrollLocation).toBeUndefined();
+    expect(fields.isRotation).toBeFalse();
   });
 });
 

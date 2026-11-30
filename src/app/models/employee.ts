@@ -50,6 +50,8 @@ export class Employee {
   payrollMonths?: Record<string, EmployeePayrollMonth>;
   /** Explicit earned month for new salary signatures; old entries use the grace rule. */
   paymentPeriods?: Record<string, string>;
+  /** Authoritative ledger after a location switch; independent of v2 archive projections. */
+  payrollLedger?: EmployeePayrollLedger;
   bonusPercentage?: string;
   bestTeamBonusAmount?: string;
   bestEmployeeBonusAmount?: string;
@@ -76,6 +78,11 @@ export class Employee {
   canonicalEmployeeId?: string;
   /** Employee document UID from which this rotation was created. */
   rotationSourceEmployeeId?: string;
+  /** Stored on the original employee; absent means payroll stays at the original site. */
+  rotationPayrollLocation?: EmployeePayrollLocation | null;
+  /** The previous payee cannot create another signature after a location switch. */
+  payrollSigningDisabled?: boolean;
+  payrollSigningLocation?: EmployeePayrollLocation | null;
   vacationRequestNumberOfDays?: string;
   vacationAcceptedNumberOfDays?: string;
   vacationTotalDays?: string;
@@ -168,6 +175,18 @@ export type EmployeePayrollMonth = Pick<Employee,
   | 'paymentObjectiveWeekBonusTotal' | 'paymentObjectiveWeekBonuses'
   | 'paymentObjectiveWeekBonusesManuallyAdjusted' | 'totalPayments'
 >;
+
+export interface EmployeePayrollLocation {
+  ownerUid: string;
+  employeeUid: string;
+  locationLabel?: string;
+}
+
+export interface EmployeePayrollLedger {
+  payments: Record<string, string>;
+  paymentsPicturePath: string[];
+  receipts: string[];
+}
 
 export interface InvestigationPerformanceWeek {
   weekId: string;

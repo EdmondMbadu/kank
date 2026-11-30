@@ -335,6 +335,9 @@
                         </section>
                       </div>
                     </div>
+                    <p *ngIf="employee.payrollSigningDisabled" role="status" class="mt-4 rounded-lg bg-indigo-50 p-3 text-xs text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-200">
+                      Paiement et bonus à signer à {{ employee.payrollSigningLocation?.locationLabel || 'la localisation de paiement sélectionnée' }}.
+                    </p>
                     <label *ngIf="isAdminUi || paymentCheckVisible === 'true'" class="mt-4 block text-xs">
                       Période du salaire
                       <select [(ngModel)]="selectedPaymentMonthKey" (change)="onPaymentPeriodChange()"

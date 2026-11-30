@@ -16,6 +16,7 @@ import {
   Avatar,
   Certificate,
   Employee,
+  EmployeePayrollLocation,
 } from '../models/employee';
 import { ComputationService } from '../shrink/services/computation.service';
 import {
@@ -50,6 +51,8 @@ import { isLoanBudgetExempt } from '../utils/pending-loan-budget.util';
 import { RemainingLoanMonthEndSnapshot } from '../models/remaining-loan-month-end';
 import { safeMediaDiagnosticText } from '../utils/media-error-diagnostics.util';
 import { defaultPayrollPeriod, parsePayrollPeriod, payrollConfigurationWrite } from '../utils/payroll-period.util';
+import { resolveOriginalRotationPayrollEmployee, resolveRotationPayrollEmployee } from '../utils/rotation-payroll.util';
+import { employeeWithPayrollLedger, hasPayrollLedgerFields, payrollLedgerWrite, payrollTransferSource, rotationPayrollTransferFields } from '../utils/rotation-payroll-transfer.util';
 import { uploadAuditAudioBytes } from '../utils/audit-audio-upload.util';
 import type { UploadMetadata } from 'firebase/storage';
 import firebase from 'firebase/compat/app'; // ① NEW
@@ -1932,21 +1935,125 @@ export class DataService {
       totalPayments: employee.totalPayments,
     };
 
-    return this.savePayrollConfiguration(employeeRef, data).then((saved) => {
+    return this.savePayrollConfiguration(employeeRef, data, true).then((saved) => {
       Object.assign(employee, saved);
     });
   }
 
   private async savePayrollConfiguration(
-    employeeRef: AngularFirestoreDocument<Employee>, fields: Partial<Employee>
+    employeeRef: AngularFirestoreDocument<Employee>, fields: Partial<Employee>, requireSigningLocation = false
   ): Promise<Partial<Employee>> {
     return this.afs.firestore.runTransaction(async (transaction) => {
       const snapshot = await transaction.get(employeeRef.ref);
       if (!snapshot.exists) throw new Error('Employé introuvable.');
       const current = snapshot.data() as Employee;
+      if (requireSigningLocation) this.assertPayrollSigningEnabled(current);
       const write = payrollConfigurationWrite(current, fields);
       transaction.set(employeeRef.ref, write, { merge: true });
-      return { ...current, ...write };
+      return employeeWithPayrollLedger({ ...current, ...write });
+    });
+  }
+
+  private assertPayrollSigningEnabled(employee: Employee): void {
+    if (employee.payrollSigningDisabled === true) {
+      throw new Error(`Les paiements sont à signer à ${employee.payrollSigningLocation?.locationLabel || 'la localisation de paiement sélectionnée'}.`);
+    }
+  }
+
+  private writePayrollAtSigningLocation(
+    employeeRef: AngularFirestoreDocument<Employee>, fields: Partial<Employee>
+  ): Promise<void> {
+    return this.afs.firestore.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(employeeRef.ref);
+      if (!snapshot.exists) throw new Error('Employé introuvable.');
+      this.assertPayrollSigningEnabled(snapshot.data() as Employee);
+      transaction.set(employeeRef.ref, payrollLedgerWrite(snapshot.data() as Employee, fields), { merge: true });
+    });
+  }
+
+  private writeEmployeeLedgerFields(
+    employeeRef: AngularFirestoreDocument<Employee>, fields: Partial<Employee>
+  ): Promise<void> {
+    return this.afs.firestore.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(employeeRef.ref);
+      if (!snapshot.exists) throw new Error('Employé introuvable.');
+      transaction.update(employeeRef.ref, payrollLedgerWrite(snapshot.data() as Employee, fields, true));
+    });
+  }
+
+  /** Switch the authoritative payee, preserving the complete outgoing payroll.
+   * Read fresh documents inside one transaction so a failed/concurrent switch
+   * cannot leave both sites enabled or discard a signature recorded meanwhile.
+   */
+  async switchRotationPayrollLocation(
+    rotation: Employee, records: readonly Employee[], useCurrentLocation: boolean
+  ): Promise<Array<{ ownerUid: string; employeeUid: string; fields: Partial<Employee> }>> {
+    if (!this.auth.isAdmninistrator) throw new Error('Action réservée à l’administrateur.');
+    const owner = (employee: Employee) => employee.tempUser?.uid || this.auth.currentUser?.uid || '';
+    const key = (employee: Employee) => `${owner(employee)}|${employee.uid}`;
+    const validId = (id?: string) => !!id && !id.includes('/');
+    const unique = [...new Map(records.map((employee) => [key(employee), employee])).values()];
+    if (!rotation.isRotation || !validId(rotation.uid) || !validId(owner(rotation)) ||
+        unique.some((employee) => !validId(employee.uid) || !validId(owner(employee)))) {
+      throw new Error('Rotation ou localisation invalide.');
+    }
+    const backupId = this.afs.createId();
+    return this.afs.firestore.runTransaction(async (transaction) => {
+      const refs = unique.map((employee) => this.afs.doc<Employee>(
+        `users/${owner(employee)}/employees/${employee.uid}`
+      ).ref);
+      const snapshots = await Promise.all(refs.map((ref) => transaction.get(ref)));
+      if (snapshots.some((snapshot) => !snapshot.exists)) throw new Error('Un employé de la rotation est introuvable.');
+      const fresh = snapshots.map((snapshot, index): Employee => ({
+        ...snapshot.data() as Employee, uid: unique[index].uid, tempUser: unique[index].tempUser,
+        tempLocationHolder: unique[index].tempLocationHolder,
+      }));
+      const current = fresh.find((employee) => key(employee) === key(rotation));
+      if (!current?.isRotation) throw new Error('Cet employé n’est plus en rotation.');
+      const original = resolveOriginalRotationPayrollEmployee(current, fresh, this.auth.currentUser?.uid).employee;
+      const source = resolveRotationPayrollEmployee(current, fresh, this.auth.currentUser?.uid).employee;
+      if (!original || !source) throw new Error('Origine du paiement introuvable ou ambiguë.');
+      const target = useCurrentLocation ? current : original;
+      if (key(source) === key(target)) return [];
+      this.assertPayrollSigningEnabled(source);
+      const targetUserRef = this.afs.doc<User>(`users/${owner(target)}`).ref;
+      const targetUser = await transaction.get(targetUserRef);
+      if (!targetUser.exists) throw new Error('Localisation de paiement introuvable.');
+      const site = targetUser.data() as User;
+      const location: EmployeePayrollLocation = {
+        ownerUid: owner(target), employeeUid: target.uid!,
+        locationLabel: target.tempLocationHolder || site.firstName || 'Site',
+      };
+      const updates = new Map<string, { ownerUid: string; employeeUid: string; fields: Partial<Employee> }>();
+      const add = (employee: Employee, fields: Partial<Employee>) => {
+        const previous = updates.get(key(employee));
+        updates.set(key(employee), { ownerUid: owner(employee), employeeUid: employee.uid!,
+          fields: { ...previous?.fields, ...fields } });
+      };
+      add(source, { payrollSigningDisabled: true, payrollSigningLocation: location,
+        paymentCheckVisible: 'false', checkVisible: 'false' });
+      const hydratedSource = unique[fresh.indexOf(source)];
+      const hydratedTarget = unique[fresh.indexOf(target)];
+      add(target, { ...rotationPayrollTransferFields(payrollTransferSource(source, hydratedSource)), payrollSigningDisabled: false,
+        payrollSigningLocation: null });
+      add(original, { rotationPayrollLocation: useCurrentLocation ? location : null });
+
+      transaction.set(this.afs.doc(`payrollLocationBackups/${backupId}`).ref, {
+        createdAtMs: Date.now(), createdByUid: this.auth.currentUser?.uid || '',
+        from: { ownerUid: owner(source), employeeUid: source.uid }, to: location,
+        previousPayroll: rotationPayrollTransferFields(payrollTransferSource(target, hydratedTarget)),
+      });
+      // update() replaces the complete parallel ledger maps and arrays together.
+      // merge:true would retain stale keys from the destination's earlier copy.
+      for (const update of updates.values()) {
+        transaction.update(this.afs.doc(`users/${update.ownerUid}/employees/${update.employeeUid}`).ref, update.fields);
+      }
+      const code = String(source.paymentCode || '').trim();
+      const codes = String(site.teamCode || '').split('-').map((value) => value.trim()).filter(Boolean);
+      if (code && !codes.includes(code)) {
+        transaction.update(targetUserRef, { teamCode: [...codes, code].join('-') });
+      }
+      return [...updates.values()];
     });
   }
 
@@ -3949,7 +4056,7 @@ export class DataService {
     const data = {
       paymentsPicturePath: employee.paymentsPicturePath,
     };
-    return employeeRef.set(data, { merge: true });
+    return this.writePayrollAtSigningLocation(employeeRef, data);
   }
   addPaymentToEmployee(employee: Employee, context: string = '', earnedMonthKey?: string) {
     const employeeRef: AngularFirestoreDocument<Employee> = this.afs.doc(
@@ -3978,7 +4085,7 @@ export class DataService {
           parsePayrollPeriod(employee.paymentConfiguredMonthKey)?.key || defaultPayrollPeriod().key,
       };
     }
-    return employeeRef.set(data, { merge: true });
+    return this.writePayrollAtSigningLocation(employeeRef, data);
   }
   updateEmployeePaymentCode(employee: Employee) {
     // Implement the logic to update the employee's payment code
@@ -3993,11 +4100,11 @@ export class DataService {
   }
   // In data.service.ts (or wherever):
   updateEmployeeReceiptsField(employee: Employee) {
-    const docRef = this.afs.doc(
+    const docRef = this.afs.doc<Employee>(
       `users/${this.auth.currentUser.uid}/employees/${employee.uid}`
     );
     // or `users/${this.auth.currentUser.uid}/employees/${employee.uid}`, depending on your structure
-    return docRef.update({ receipts: employee.receipts });
+    return this.writeEmployeeLedgerFields(docRef, { receipts: employee.receipts });
   }
 
   async atomicClientCardAndUserUpdate(
@@ -4978,6 +5085,7 @@ export class DataService {
       [field]: value, // Dynamically set the field and value
     };
 
+    if (hasPayrollLedgerFields(data)) return this.writeEmployeeLedgerFields(employeeRef, data);
     return employeeRef.set(data, { merge: true });
   }
 
@@ -4993,6 +5101,7 @@ export class DataService {
     if (fields.paymentConfiguredMonthKey !== undefined) {
       return this.savePayrollConfiguration(employeeRef, fields).then(() => undefined);
     }
+    if (hasPayrollLedgerFields(fields)) return this.writeEmployeeLedgerFields(employeeRef, fields);
     return employeeRef.set(fields, { merge: true });
   }
 
@@ -5005,6 +5114,7 @@ export class DataService {
       `users/${userId}/employees/${employeeId}`
     );
 
+    if (hasPayrollLedgerFields(fields)) return this.writeEmployeeLedgerFields(employeeRef, fields);
     return employeeRef.update(fields);
   }
   findClientsWithDebts(clients: Client[] | null | undefined): Client[] {

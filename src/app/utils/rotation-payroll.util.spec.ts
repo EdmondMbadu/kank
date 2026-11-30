@@ -45,6 +45,42 @@ describe('resolveRotationPayrollEmployee', () => {
     expect(resolveRotationPayrollEmployee(latest, [latest, intermediate, source]).employee).toBe(source);
   });
 
+  it('uses the administrator-selected current location and can return to the original', () => {
+    const source = original();
+    const current = rotation();
+    source.rotationPayrollLocation = { ownerUid: 'upn', employeeUid: 'rotation' };
+    expect(resolveRotationPayrollEmployee(current, [source, current]).employee).toBe(current);
+    source.rotationPayrollLocation = null;
+    expect(resolveRotationPayrollEmployee(current, [source, current]).employee).toBe(source);
+  });
+
+  it('retains the explicitly selected payee across successive rotations', () => {
+    const source = original();
+    const intermediate = rotation();
+    const latest = record('latest', 'third-site', { isRotation: true,
+      rotationSourceLocationId: 'upn', rotationSourceEmployeeId: 'rotation' });
+    source.rotationPayrollLocation = { ownerUid: 'upn', employeeUid: 'rotation' };
+    expect(resolveRotationPayrollEmployee(latest, [source, intermediate, latest]).employee).toBe(intermediate);
+    source.rotationPayrollLocation = { ownerUid: 'third-site', employeeUid: 'latest' };
+    expect(resolveRotationPayrollEmployee(latest, [source, intermediate, latest]).employee).toBe(latest);
+  });
+
+  it('rejects missing, wrong-site and unrelated selected payees without hiding the rotation', () => {
+    const source = original();
+    const current = rotation();
+    const unrelated = record('other', 'upn');
+    for (const selected of [
+      { ownerUid: 'upn', employeeUid: 'missing' },
+      { ownerUid: 'wrong-site', employeeUid: 'rotation' },
+      { ownerUid: 'upn', employeeUid: 'other' },
+    ]) {
+      source.rotationPayrollLocation = selected;
+      expect(resolveRotationPayrollEmployee(current, [source, current, unrelated])).toEqual({
+        employee: null, issue: 'invalid-payroll-location',
+      });
+    }
+  });
+
   it('rejects a circular rotation chain', () => {
     const first = rotation();
     const second = record('original', 'home', {

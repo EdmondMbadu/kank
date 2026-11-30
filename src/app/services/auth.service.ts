@@ -1165,6 +1165,9 @@ export class AuthService {
       _dailyTotal,
       tempUser,
       tempLocationHolder,
+      rotationPayrollLocation,
+      payrollSigningDisabled,
+      payrollSigningLocation,
       ...employeeData
     } = sourceEmployeeDoc as any;
 
@@ -1194,6 +1197,11 @@ export class AuthService {
       currentTotalPoints: 0,
       // Set rotation fields
       isRotation: isRotation,
+      payrollSigningDisabled: isRotation,
+      payrollSigningLocation: isRotation
+        ? sourceEmployeeDoc.payrollSigningLocation || sourceEmployeeDoc.rotationPayrollLocation ||
+          { ownerUid: sourceUserId, employeeUid: sourceEmployeeId }
+        : null,
       // Preserve one logical identity even though each location has its own
       // employee document UID.
       canonicalEmployeeId:
@@ -1499,6 +1507,9 @@ export class AuthService {
       await employeeRef.set(
         {
           isRotation: false,
+          payrollSigningDisabled: false,
+          payrollSigningLocation: null,
+          rotationPayrollLocation: null,
         },
         { merge: true }
       );

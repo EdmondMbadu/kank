@@ -1,5 +1,6 @@
 import { Injectable } from '@angular/core';
 import { AngularFirestore } from '@angular/fire/compat/firestore';
+import { employeeWithPayrollLedger } from '../utils/rotation-payroll-transfer.util';
 import { Observable, of, throwError } from 'rxjs';
 import {
   catchError,
@@ -138,7 +139,9 @@ export class FirestoreV2CompatService {
                 : monthKey ? throwError(() => error) : of(baseData);
             })
           );
-      })
+      }),
+      map((document) => this.kindForPath(sourcePath) === 'employee'
+        ? employeeWithPayrollLedger(document) : document)
     );
   }
 }

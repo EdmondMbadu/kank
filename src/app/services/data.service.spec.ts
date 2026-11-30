@@ -64,7 +64,7 @@ describe('DataService', () => {
     it('records the earned month with a late salary signature without changing its actual date', async () => {
       await service.addPaymentToEmployee({ uid: 'employee', salaryPaid: '107',
         paymentConfiguredMonthKey: '2026-12' }, 'paiement', '2026-11');
-      const write = directSet.calls.mostRecent().args[0];
+      const write = transactionSet.calls.mostRecent().args[1];
       const key = Object.keys(write.payments)[0];
       expect(key.startsWith('12-10-2026-10-0-0-')).toBeTrue();
       expect(write.payments[key]).toBe('107');
@@ -73,10 +73,10 @@ describe('DataService', () => {
 
     it('keeps bonuses and unrelated employee settings on their existing write paths', async () => {
       await service.addPaymentToEmployee({ uid: 'employee', salaryPaid: '10' }, 'bonus');
-      expect(directSet.calls.mostRecent().args[0].paymentPeriods).toBeUndefined();
+      expect(transactionSet.calls.mostRecent().args[1].paymentPeriods).toBeUndefined();
       await service.updateEmployeeFieldsForUser('site', 'employee', { paymentBankProvider: 'Equity' });
       expect(directSet).toHaveBeenCalledWith({ paymentBankProvider: 'Equity' }, { merge: true });
-      expect(runTransaction).not.toHaveBeenCalled();
+      expect(runTransaction).toHaveBeenCalledTimes(1);
     });
   });
 
