@@ -24,6 +24,7 @@ import { TimeService } from 'src/app/services/time.service';
 import { AngularFireStorage } from '@angular/fire/compat/storage';
 import exifr from 'exifr';
 import MediaInfo from 'mediainfo.js';
+import { liveCreditScore } from 'src/app/utils/live-credit-score.util';
 import { commentImageToGalleryPicture } from 'src/app/utils/client-comment-gallery.util';
 import {
   formatPaymentResponsibilityDate,
@@ -147,7 +148,9 @@ export class ClientPortalComponent {
   isPosting = false;
   auditAudioDeletingIndex: number | null = null;
   // === Performance Ring state ===
-  avgPerf: number = 0; // Will mirror client.creditScore (0–100)
+  avgPerf: number = 0; // Ring geometry is bounded; its label shows the actual score.
+  displayedCreditScore = 0;
+  creditScoreLateWeeks = 0;
 
   size = 260; // overall SVG width/height
   strokeWidth = 16; // ring thickness
@@ -1179,9 +1182,15 @@ export class ClientPortalComponent {
   }
 
   setGraphCredit() {
-    const raw = Number(this.client?.creditScore);
-    const val = Number.isFinite(raw) ? raw : 0;
-    this.avgPerf = Math.max(0, Math.min(100, val));
+    const current = liveCreditScore(this.client);
+    this.displayedCreditScore = current.score;
+    this.creditScoreLateWeeks = current.lateWeeks;
+    this.avgPerf = Math.max(0, Math.min(100, current.score));
+  }
+
+  @HostListener('window:focus')
+  refreshDisplayedCreditScore(): void {
+    this.setGraphCredit();
   }
 
   endDate() {

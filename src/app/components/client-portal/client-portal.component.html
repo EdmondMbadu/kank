@@ -1116,7 +1116,16 @@
       class="flex flex-col items-center rounded-2xl bg-gray-50 px-4 py-6 dark:bg-gray-900/50"
     >
       <dt class="text-lg font-semibold">Score Crédit</dt>
-      <dd class="mt-1 text-3xl font-extrabold">{{ client.creditScore }}</dd>
+      <dd class="mt-1 flex items-center gap-2 text-3xl font-extrabold" data-testid="profile-credit-score">
+        {{ displayedCreditScore }}
+        <span *ngIf="creditScoreLateWeeks > 0" class="inline-flex text-red-600 dark:text-red-400"
+          role="img" aria-label="Score en baisse pour retard de paiement"
+          [title]="creditScoreLateWeeks + ' semaine(s) de retard : −' + (creditScoreLateWeeks * 2) + ' points'">
+          <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 5l6 6 4-4 6 12m-7 0h7v-7" />
+          </svg>
+        </span>
+      </dd>
     </div>
 
     <!-- Next payment date (desktop-only) -->
@@ -1826,9 +1835,17 @@
                 class="absolute inset-0 flex flex-col items-center justify-center"
               >
                 <div
-                  class="text-4xl font-extrabold text-slate-900 dark:text-slate-100"
+                  class="flex items-center gap-2 text-4xl font-extrabold text-slate-900 dark:text-slate-100"
+                  data-testid="ring-credit-score"
                 >
-                  {{ avgPerf | number : "1.0-0" }}%
+                  {{ displayedCreditScore | number : "1.0-0" }}%
+                  <span *ngIf="creditScoreLateWeeks > 0" class="inline-flex text-red-600 dark:text-red-400"
+                    role="img" aria-label="Score en baisse pour retard de paiement"
+                    [title]="creditScoreLateWeeks + ' semaine(s) de retard : −' + (creditScoreLateWeeks * 2) + ' points'">
+                    <svg class="h-7 w-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M4 5l6 6 4-4 6 12m-7 0h7v-7" />
+                    </svg>
+                  </span>
                 </div>
                 <div
                   class="mt-1 text-xs uppercase tracking-wide text-slate-500 dark:text-slate-400"
