@@ -1078,6 +1078,101 @@ describe('EmployeePageComponent', () => {
     expect(component.computeTotalPayment()).toBe(102);
   });
 
+  it('keeps the complete November draft on December 1 without changing calendar metrics', () => {
+    jasmine.clock().mockDate(new Date('2026-12-01T10:00:00Z'));
+    const component = createComponent();
+    component.employee = {
+      paymentConfiguredMonthKey: '2026-11', paymentAmount: '100', paymentAbsent: '3',
+      paymentManualAddition: '7', paymentManualAdditionReason: 'Transport',
+      paymentManualWithdrawal: '2', paymentManualWithdrawalReason: 'Avance',
+      paymentSignNote: 'Novembre à payer',
+      paymentObjectiveWeekBonuses: [{ start: '2026-11-16', end: '2026-11-22', amount: 4 }],
+      paymentObjectiveWeekBonusTotal: '4',
+    };
+    const compute = spyOn<any>(component, 'computeWeeklyObjectiveAdjustments');
+    component.togglePayment();
+    expect(component.selectedPaymentMonthKey).toBe('2026-11');
+    expect(component.employeePaymentSummary.period).toBe('novembre 2026');
+    expect(component.totalPayments).toBe(106);
+    expect(component.paymentManualAdditionReason).toBe('Transport');
+    expect(component.paymentManualWithdrawalReason).toBe('Avance');
+    expect(component.paymentSignNote).toBe('Novembre à payer');
+    expect(component.currentMonth).toBe(12);
+    expect(component.givenMonth).toBe(12);
+    expect(compute).not.toHaveBeenCalled();
+    component.setPaymentInfo();
+    expect(component.employee.paymentConfiguredMonthKey).toBe('2026-11');
+  });
+
+  it('starts December on the sixth and can reopen a saved November salary', () => {
+    jasmine.clock().mockDate(new Date('2026-12-06T10:00:00Z'));
+    const component = createComponent();
+    component.employee = {
+      paymentConfiguredMonthKey: '2026-11', paymentAmount: '100',
+      paymentManualAddition: '7', paymentSignNote: 'Novembre',
+      attendance: { '11-20-2026': 'A', '12-2-2026': 'L' },
+    };
+    spyOn<any>(component, 'computeWeeklyObjectiveAdjustments').and.returnValue({ deductions: [], bonuses: [] });
+    component.togglePayment();
+    expect(component.selectedPaymentMonthKey).toBe('2026-12');
+    expect(component.paymentAbsent).toBe(0);
+    expect(component.paymentLate).toBe(1);
+    expect(component.paymentManualAddition).toBe(0);
+    expect(component.paymentSignNote).toBe('');
+    expect(component.employee.paymentConfiguredMonthKey).toBe('2026-11');
+    expect(component.employee.paymentManualAddition).toBe('7');
+    component.selectedPaymentMonthKey = '2026-11';
+    component.onPaymentPeriodChange();
+    expect(component.paymentManualAddition).toBe(7);
+    expect(component.paymentSignNote).toBe('Novembre');
+    expect(component.totalPayments).toBe(107);
+  });
+
+  it('keeps the earned month on the PDF when a late signature saves an archived draft', async () => {
+    jasmine.clock().mockDate(new Date('2026-12-10T10:00:00Z'));
+    const component = createComponent();
+    component.employee = { uid: 'employee', paymentConfiguredMonthKey: '2026-12',
+      paymentAmount: '150', payrollMonths: { '2026-11': { paymentConfiguredMonthKey: '2026-11',
+        paymentAmount: '100', paymentManualAddition: '7', paymentSignNote: 'Novembre' } } };
+    component.selectedPaymentMonthKey = '2026-11';
+    component.togglePayment();
+    const data = (component as any).data;
+    data.updateEmployeePaymentInfo = jasmine.createSpy('save').and.callFake(async (employee: any) => {
+      // The service restores the latest active configuration after saving history.
+      employee.paymentConfiguredMonthKey = '2026-12';
+      employee.paymentAmount = '150';
+    });
+    data.toggleEmployeePaymentCheckVisibility = jasmine.createSpy('visibility').and.resolveTo();
+    const generate = component.compute.generatePaymentCheck = jasmine.createSpy('pdf').and.resolveTo(new Blob(['pdf']));
+    const upload = spyOn(component, 'uploadBonusCheck').and.resolveTo('invoice-url');
+    spyOn(component, 'togglePaymentCheckVisible');
+    spyOn(window, 'alert');
+    await component.updateEmployeePaymentInfoAndSignCheck();
+    expect(generate).toHaveBeenCalledWith(jasmine.objectContaining({ paymentConfiguredMonthKey: '2026-11',
+      paymentAmount: '100', paymentSignNote: 'Novembre' }),
+      'Paiement', '107', jasmine.objectContaining({ baseSalary: 100, manualAddition: 7 }));
+    expect(upload).toHaveBeenCalled();
+    expect(component.employee.paymentConfiguredMonthKey).toBe('2026-12');
+    expect(component.displayPayment).toBeFalse();
+  });
+
+  it('loads an archived salary without importing current-month additions or bank fees', () => {
+    jasmine.clock().mockDate(new Date('2027-01-02T10:00:00Z'));
+    const component = createComponent();
+    component.employee = {
+      paymentConfiguredMonthKey: '2027-01', paymentAmount: '150', paymentBankFee: '10',
+      paymentManualAddition: '20',
+      payrollMonths: { '2026-12': { paymentConfiguredMonthKey: '2026-12',
+        paymentAmount: '100', paymentBankFee: '5', paymentManualAddition: '7', paymentSignNote: 'Décembre' } },
+    };
+    component.togglePayment();
+    expect(component.selectedPaymentMonthKey).toBe('2026-12');
+    expect(component.paymentYear).toBe(2026);
+    expect(component.totalPayments).toBe(112);
+    expect(component.paymentSignNote).toBe('Décembre');
+    expect(component.employee.paymentAmount).toBe('150');
+  });
+
   it('presents the current payment draft without modifying its payroll amounts', () => {
     const component = createComponent();
     component.employee = { firstName: 'Edmond', lastName: 'Mbadu', role: 'Agent Marketing' };

@@ -48,6 +48,7 @@ import {
   computeMonthlyPayrollPayment,
   usesAttendanceOnlyPayroll,
 } from 'src/app/utils/monthly-payroll.util';
+import { defaultPayrollPeriod, employeeForPayrollPeriod, parsePayrollPeriod, payrollCalendarPeriod, payrollConfigurationWrite } from 'src/app/utils/payroll-period.util';
 import { dedupeTrophyHistoryEmployees } from 'src/app/utils/trophy-history-employees.util';
 import {
   resolveRotationPayrollEmployee,
@@ -347,6 +348,8 @@ export class TeamRankingMonthComponent implements OnDestroy {
   private habitualLastDay = pointBusinessDay();
   currentDate = new Date();
   currentMonth = this.currentDate.getMonth() + 1;
+  payrollMonth = defaultPayrollPeriod().month;
+  payrollYear = defaultPayrollPeriod().year;
   givenMonth: number = this.currentMonth;
   presenceMonth: number = this.currentMonth;
   month = this.compute.getMonthNameFrench(this.currentMonth);
@@ -3405,7 +3408,8 @@ export class TeamRankingMonthComponent implements OnDestroy {
         row.employee.uid,
         fields
       );
-      Object.assign(row.employee, fields);
+      const source = this.payrollSourceEmployee(row.employee);
+      Object.assign(source, payrollConfigurationWrite(source, fields));
       this.recomputePayrollRowsForAdmin();
       this.payrollEditDraft = this.buildPayrollEditDraft(
         this.payrollRows.find(
@@ -3469,6 +3473,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
       await this.data.updateEmployeeFieldsForUser(ownerUid, row.employee.uid, {
         paymentBankProvider: nextBank,
       });
+      this.payrollSourceEmployee(row.employee).paymentBankProvider = nextBank;
     } catch (error) {
       row.employee.paymentBankProvider = previousBank;
       row.bankLabel = previousLabel;
@@ -3623,8 +3628,12 @@ export class TeamRankingMonthComponent implements OnDestroy {
     for (const representative of this.allEmployees) {
       const employee = this.payrollEmployeeForRepresentative(representative);
       if (!employee) continue;
-      this.decorateMonthlySignatureState(employee);
-      payrollEmployees.set(this.employeeRecordKey(employee), employee);
+      const selected = employeeForPayrollPeriod(employee, this.payrollPaymentMonthKey());
+      // Payroll may show a different period from performance and attendance.
+      const view = selected !== employee || this.payrollMonth !== Number(this.givenMonth) ||
+        this.payrollYear !== Number(this.givenYear) ? { ...selected } : employee;
+      this.decorateMonthlySignatureState(view, employee, { month: this.payrollMonth, year: this.payrollYear });
+      payrollEmployees.set(this.employeeRecordKey(employee), view);
     }
     this.refreshRepresentativePaymentStates();
     this.payrollRows = Array.from(payrollEmployees.values()).map((employee) =>
@@ -3966,6 +3975,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
       await this.data.updateEmployeeFieldsForUser(ownerUid, row.employee.uid, {
         [field]: nextValue,
       } as Partial<Employee>);
+      this.payrollSourceEmployee(row.employee)[field] = nextValue;
     } catch (error) {
       row.employee[field] = previousValue;
       console.error('Failed to update payroll visibility', error);
@@ -3979,6 +3989,12 @@ export class TeamRankingMonthComponent implements OnDestroy {
     return `${row.employee.tempUser?.uid || this.auth.currentUser?.uid || 'local'}:${
       row.employee.uid || row.name
     }`;
+  }
+
+  private payrollSourceEmployee(employee: Employee): Employee {
+    return this.allEmployeesAll.find((source) =>
+      this.employeeRecordKey(source) === this.employeeRecordKey(employee)
+    ) || employee;
   }
 
   private buildPayrollEditDraft(row: PayrollBreakdownRow): PayrollEditDraft {
@@ -4120,10 +4136,12 @@ export class TeamRankingMonthComponent implements OnDestroy {
   }
 
   private payrollPaymentMonthKey(): string {
-    return `${this.givenYear}-${String(this.givenMonth).padStart(2, '0')}`;
+    return `${this.payrollYear}-${String(this.payrollMonth).padStart(2, '0')}`;
   }
 
   private buildPayrollBreakdownRow(employee: Employee): PayrollBreakdownRow {
+    employee = employeeForPayrollPeriod(employee, this.payrollPaymentMonthKey());
+    const closed = this.payrollPaymentMonthKey() < payrollCalendarPeriod().key;
     const base = this.numberFrom(employee.paymentAmount);
     const bankFee = this.numberFrom(employee.paymentBankFee);
     const experience = this.numberFrom(employee.paymentIncreaseYears);
@@ -4149,6 +4167,8 @@ export class TeamRankingMonthComponent implements OnDestroy {
       : this.computePayrollWeeklyObjectiveAdjustments(employee);
     const objectiveDeductions = attendanceOnly
       ? []
+      : configured && closed
+      ? employee.paymentObjectiveWeekDeductions || []
       : configured
       ? this.filterPayrollObjectiveDeductionsForSelectedMonth(
           employee,
@@ -4157,6 +4177,8 @@ export class TeamRankingMonthComponent implements OnDestroy {
       : computedObjectiveAdjustments.deductions;
     const objectiveBonuses = attendanceOnly
       ? []
+      : configured && closed
+      ? employee.paymentObjectiveWeekBonuses || []
       : configured &&
         (employee.paidPaymentThisMonth ||
           employee.paymentObjectiveWeekBonusesManuallyAdjusted === true)
@@ -4446,8 +4468,8 @@ export class TeamRankingMonthComponent implements OnDestroy {
   } {
     return computeMonthlyPayrollAttendanceDeductions(
       employee.attendance,
-      Number(this.givenMonth),
-      Number(this.givenYear)
+      Number(this.payrollMonth),
+      Number(this.payrollYear)
     );
   }
 
@@ -4466,8 +4488,8 @@ export class TeamRankingMonthComponent implements OnDestroy {
       .filter(
         (item) =>
           !!item.parts &&
-          item.parts.month === Number(this.givenMonth) &&
-          item.parts.year === Number(this.givenYear)
+          item.parts.month === Number(this.payrollMonth) &&
+          item.parts.year === Number(this.payrollYear)
       )
       .sort((a, b) => (a.parts?.day || 0) - (b.parts?.day || 0))
       .flatMap((item): PayrollDeductionDetail[] => {
@@ -4495,8 +4517,8 @@ export class TeamRankingMonthComponent implements OnDestroy {
     if (!owner) return { deductions: [], bonuses: [] };
 
     return computeMonthlyPayrollObjectiveAdjustments({
-      month: Number(this.givenMonth),
-      year: Number(this.givenYear),
+      month: Number(this.payrollMonth),
+      year: Number(this.payrollYear),
       dailyReimbursement: owner.dailyReimbursement,
       attendanceOnly: this.employeeUsesAttendanceOnlyPayroll(employee),
       resolveVisibleTargetFc: (dateKey) =>
@@ -4514,8 +4536,8 @@ export class TeamRankingMonthComponent implements OnDestroy {
     employee: Employee,
     deductions: WeeklyObjectiveDeduction[]
   ): WeeklyObjectiveDeduction[] {
-    const month = Number(this.givenMonth);
-    const year = Number(this.givenYear);
+    const month = Number(this.payrollMonth);
+    const year = Number(this.payrollYear);
     const owner = employee.tempUser || this.auth.currentUser;
     return (deductions || [])
       .map((item) => this.normalizePayrollObjectiveDeduction(item, owner))
@@ -4529,8 +4551,8 @@ export class TeamRankingMonthComponent implements OnDestroy {
     employee: Employee,
     bonuses: WeeklyObjectiveBonus[]
   ): WeeklyObjectiveBonus[] {
-    const month = Number(this.givenMonth);
-    const year = Number(this.givenYear);
+    const month = Number(this.payrollMonth);
+    const year = Number(this.payrollYear);
     const owner = employee.tempUser || this.auth.currentUser;
     return (bonuses || [])
       .map((item) => this.normalizePayrollObjectiveBonus(item, owner))
@@ -4656,7 +4678,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
   private employeePaymentConfiguredForSelectedMonth(employee: Employee): boolean {
     return (
       (employee.paymentConfiguredMonthKey || '') ===
-      `${this.givenYear}-${String(this.givenMonth).padStart(2, '0')}`
+      `${this.payrollYear}-${String(this.payrollMonth).padStart(2, '0')}`
     );
   }
 
@@ -6148,15 +6170,16 @@ export class TeamRankingMonthComponent implements OnDestroy {
 
   private getLatestSignatureThisMonth(
     employee: Employee,
-    kind: 'paiement' | 'bonus'
+    kind: 'paiement' | 'bonus',
+    target = this.getSignatureTargetMonthYear()
   ): MonthlySignatureEntry | null {
-    const target = this.getSignatureTargetMonthYear();
     let latest: MonthlySignatureEntry | null = null;
     const entries = this.buildMonthlySignatureEntries(employee);
 
     entries.forEach((entry) => {
       if (entry.kind !== kind) return;
-      const effective = this.getEffectiveSignatureMonthYear(entry.date, kind);
+      const explicit = kind === 'paiement' ? parsePayrollPeriod(employee.paymentPeriods?.[entry.rawKey]) : null;
+      const effective = explicit || this.getEffectiveSignatureMonthYear(entry.date, kind);
       if (
         effective.month !== target.month ||
         effective.year !== target.year
@@ -6174,12 +6197,13 @@ export class TeamRankingMonthComponent implements OnDestroy {
 
   private decorateMonthlySignatureState(
     employee: Employee,
-    paymentEmployee: Employee | null = employee
+    paymentEmployee: Employee | null = employee,
+    target = this.getSignatureTargetMonthYear()
   ): void {
     const latestPayment = paymentEmployee
-      ? this.getLatestSignatureThisMonth(paymentEmployee, 'paiement') : null;
+      ? this.getLatestSignatureThisMonth(paymentEmployee, 'paiement', target) : null;
     const latestBonus = paymentEmployee
-      ? this.getLatestSignatureThisMonth(paymentEmployee, 'bonus') : null;
+      ? this.getLatestSignatureThisMonth(paymentEmployee, 'bonus', target) : null;
     const paymentPaid = !!latestPayment?.receiptUrl;
     const bonusPaid = !!latestBonus?.receiptUrl;
 
@@ -6732,20 +6756,9 @@ export class TeamRankingMonthComponent implements OnDestroy {
   }
 
   onPayrollMonthChange(): void {
-    this.closeRankingDetails();
-    this.allEmployeesAll.forEach((employee) =>
-      this.decorateMonthlySignatureState(employee)
-    );
-    this.refreshRepresentativePaymentStates();
-    this.refreshLogicalPerformanceMetrics();
+    if (this.payrollEditSaving) return;
+    this.closePayrollEdit();
     this.recomputePayrollRowsForAdmin();
-    if (this.rankingMode === 'monthlyPayments') {
-      void this.loadMonthlyTotalsForEmployees();
-    }
-    if (this.isAmountPerformanceMode) {
-      this.amountPerformanceLoadedKey = '';
-      void this.loadAmountPerformancePreview();
-    }
   }
 
   setTrophyHistoryScope(scope: TrophyHistoryScope): void {

@@ -3277,12 +3277,14 @@
             <div>
               Calcul admin seulement: salaire net + bonus du mois sélectionné,
               avec signatures et reçus séparés.
+              Du 1er au 5, la paie reste sur le mois précédent.
             </div>
             <div class="flex shrink-0 items-center gap-2">
               <label class="sr-only" for="payrollMonthFilter">Mois paie</label>
               <select
                 id="payrollMonthFilter"
-                [(ngModel)]="givenMonth"
+                [(ngModel)]="payrollMonth"
+                [disabled]="payrollEditSaving"
                 (change)="onPayrollMonthChange()"
                 class="rounded-lg border border-emerald-200 bg-white px-2 py-1.5 text-[11px] font-bold text-emerald-900 outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100 dark:border-emerald-900/50 dark:bg-slate-900 dark:text-emerald-100"
               >
@@ -3293,7 +3295,8 @@
               <label class="sr-only" for="payrollYearFilter">Année paie</label>
               <select
                 id="payrollYearFilter"
-                [(ngModel)]="givenYear"
+                [(ngModel)]="payrollYear"
+                [disabled]="payrollEditSaving"
                 (change)="onPayrollMonthChange()"
                 class="rounded-lg border border-emerald-200 bg-white px-2 py-1.5 text-[11px] font-bold text-emerald-900 outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100 dark:border-emerald-900/50 dark:bg-slate-900 dark:text-emerald-100"
               >

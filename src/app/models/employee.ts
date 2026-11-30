@@ -46,6 +46,10 @@ export class Employee {
   paymentAmount?: string;
   paymentSignNote?: string;
   paymentConfiguredMonthKey?: string;
+  /** Saved salary details by earned month (YYYY-MM), independent of payment date. */
+  payrollMonths?: Record<string, EmployeePayrollMonth>;
+  /** Explicit earned month for new salary signatures; old entries use the grace rule. */
+  paymentPeriods?: Record<string, string>;
   bonusPercentage?: string;
   bestTeamBonusAmount?: string;
   bestEmployeeBonusAmount?: string;
@@ -154,6 +158,16 @@ export class Employee {
 
   originLocation?: string;
 }
+
+export type EmployeePayrollMonth = Pick<Employee,
+  | 'paymentConfiguredMonthKey' | 'paymentAmount' | 'paymentIncreaseYears'
+  | 'paymentBankFee' | 'paymentAbsent' | 'paymentNothing' | 'paymentLate'
+  | 'paymentManualAddition' | 'paymentManualAdditionReason'
+  | 'paymentManualWithdrawal' | 'paymentManualWithdrawalReason' | 'paymentSignNote'
+  | 'paymentObjectiveWeekDeductionTotal' | 'paymentObjectiveWeekDeductions'
+  | 'paymentObjectiveWeekBonusTotal' | 'paymentObjectiveWeekBonuses'
+  | 'paymentObjectiveWeekBonusesManuallyAdjusted' | 'totalPayments'
+>;
 
 export interface InvestigationPerformanceWeek {
   weekId: string;

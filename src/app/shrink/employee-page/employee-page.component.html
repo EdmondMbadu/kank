@@ -335,6 +335,15 @@
                         </section>
                       </div>
                     </div>
+                    <label *ngIf="isAdminUi || paymentCheckVisible === 'true'" class="mt-4 block text-xs">
+                      Période du salaire
+                      <select [(ngModel)]="selectedPaymentMonthKey" (change)="onPaymentPeriodChange()"
+                        [disabled]="isLoading || displayPayment"
+                        class="ml-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 dark:border-slate-700 dark:bg-slate-800">
+                        <option *ngFor="let key of paymentPeriodOptions" [value]="key">{{ paymentPeriodLabel(key) }}</option>
+                      </select>
+                      <span class="mt-1 block text-slate-500">Du 1er au 5, le salaire reste sur le mois précédent.</span>
+                    </label>
                     <div
                       *ngIf="
                         isEmployeeUi &&
@@ -5346,7 +5355,7 @@
     <div class="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-y-contain p-6">
       <h2 class="font-bold">
         {{ employee.firstName }} {{ employee.lastName }} Paiement
-        {{ time.monthFrenchNames[currentMonth - 1] }} {{ year }}
+        {{ time.monthFrenchNames[paymentMonth - 1] }} {{ paymentYear }}
       </h2>
       <div class="space-y-2">
         <dl

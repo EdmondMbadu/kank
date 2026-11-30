@@ -672,27 +672,41 @@ describe('TeamRankingMonthComponent', () => {
       expect(component.latestPayrollPaymentHistory(component.payrollRows[0])).toEqual([]);
     });
 
-    it('refreshes the original and displayed signature states when selecting another payroll month', () => {
+    it('selects a payroll period without changing ranking dates or signature badges', () => {
       const { component, source, rotation } = scenario();
-      component.givenMonth = 8;
+      component.payrollMonth = 8;
       component.onPayrollMonthChange();
-      expect(source.signedPaymentThisMonth).toBeFalse();
-      expect(rotation.signedPaymentThisMonth).toBeFalse();
-      component.givenMonth = 7;
-      component.onPayrollMonthChange();
+      expect(component.payrollRows[0].employee.signedPaymentThisMonth).toBeFalse();
+      expect(component.givenMonth).toBe(7);
       expect(source.signedPaymentThisMonth).toBeTrue();
       expect(rotation.signedPaymentThisMonth).toBeTrue();
+      component.payrollMonth = 7;
+      component.onPayrollMonthChange();
+      expect(component.payrollRows[0].employee.signedPaymentThisMonth).toBeTrue();
     });
 
-    it('preserves the previous-month rule for payroll signed on days one through five', () => {
+    it('preserves the previous-month rule for legacy payroll signed on days one through five', () => {
       const { component, source, rotation, refresh } = scenario();
       source.payments = { '8-3-2026-12-0-0-paiement': '109' };
       source.receipts = ['receipt'];
       refresh();
       expect(rotation.signedPaymentThisMonth).toBeTrue();
-      component.givenMonth = 8;
+      component.payrollMonth = 8;
       component.onPayrollMonthChange();
-      expect(rotation.signedPaymentThisMonth).toBeFalse();
+      expect(component.payrollRows[0].employee.signedPaymentThisMonth).toBeFalse();
+    });
+
+    it('uses the explicit earned month for a payment after day five', () => {
+      const { component, source, refresh } = scenario();
+      const key = '8-10-2026-12-0-0-paiement';
+      source.payments = { [key]: '109' };
+      source.paymentPeriods = { [key]: '2026-07' };
+      source.receipts = ['receipt'];
+      refresh();
+      expect(component.payrollRows[0].employee.paidPaymentThisMonth).toBeTrue();
+      component.payrollMonth = 8;
+      component.onPayrollMonthChange();
+      expect(component.payrollRows[0].employee.signedPaymentThisMonth).toBeFalse();
     });
 
     it('writes payroll edits, bank and visibility controls to the original record only', async () => {
@@ -711,6 +725,32 @@ describe('TeamRankingMonthComponent', () => {
       expect(data.updateEmployeeFieldsForUser).toHaveBeenCalledWith('home', 'original', { checkVisible: 'false' });
       expect(data.updateEmployeeFieldsForUser.calls.allArgs().every((args: any[]) => args[0] === 'home' && args[1] === 'original')).toBeTrue();
       expect(source.paymentAmount).toBe('130');
+      expect(rotation.paymentAmount).toBe('999');
+    });
+
+    it('keeps archived edits and controls on the original employee without replacing the newer draft', async () => {
+      const { component, source, rotation } = scenario();
+      source.paymentConfiguredMonthKey = '2026-08';
+      source.paymentAmount = '150';
+      source.payrollMonths = { '2026-07': { paymentConfiguredMonthKey: '2026-07',
+        paymentAmount: '100', paymentManualAddition: '7', paymentSignNote: 'Juillet' } };
+      component.onPayrollMonthChange();
+      const row = component.payrollRows[0];
+      expect(row.employee).not.toBe(source);
+      expect(row.base).toBe(100);
+      component.openPayrollEdit(row);
+      component.payrollEditDraft!.base = 110;
+      await component.savePayrollEdit(row);
+      expect(source.paymentConfiguredMonthKey).toBe('2026-08');
+      expect(source.paymentAmount).toBe('150');
+      expect(source.payrollMonths!['2026-07'].paymentAmount).toBe('110');
+      expect(component.payrollRows[0].base).toBe(110);
+      await component.setPayrollBank(component.payrollRows[0], 'equity');
+      await component.setPayrollPaymentVisible(component.payrollRows[0], false);
+      component.onPayrollMonthChange();
+      expect(component.payrollRows[0].bankLabel).toBe('Equity');
+      expect(source.paymentCheckVisible).toBe('false');
+      expect(component.payrollPaymentVisible(component.payrollRows[0].employee)).toBeFalse();
       expect(rotation.paymentAmount).toBe('999');
     });
 
@@ -1520,8 +1560,8 @@ describe('TeamRankingMonthComponent', () => {
 
   it('keeps the visible objective but calculates payroll from the internal threshold', () => {
     const { component, compute } = createComponent();
-    component.givenMonth = 6;
-    component.givenYear = 2026;
+    component.payrollMonth = 6;
+    component.payrollYear = 2026;
     const owner = {
       dailyReimbursement: {
         '6-1-2026': 700000,
@@ -1576,6 +1616,41 @@ describe('TeamRankingMonthComponent', () => {
     expect(auth.resolveWeeklyPaymentTargetForDate).toHaveBeenCalledWith(
       '7-13-2026'
     );
+  });
+
+  it('defaults only payroll to November during the December grace period', () => {
+    jasmine.clock().mockDate(new Date('2026-12-01T10:00:00Z'));
+    const { component } = createComponent();
+    expect(component.payrollMonth).toBe(11);
+    expect(component.payrollYear).toBe(2026);
+    expect(component.givenMonth).toBe(12);
+    expect(component.presenceMonth).toBe(12);
+    const row = (component as any).buildPayrollBreakdownRow({
+      paymentConfiguredMonthKey: '2026-11', paymentAmount: '100', paymentManualAddition: '7',
+      paymentSignNote: 'Novembre', paymentAbsent: '3',
+      paymentObjectiveWeekBonuses: [{ start: '2026-11-16', end: '2026-11-22', amount: 4 }],
+      paymentObjectiveWeekBonusTotal: '4',
+    });
+    expect(row.configured).toBeTrue();
+    expect(row.net).toBe(108);
+    expect(row.employee.paymentSignNote).toBe('Novembre');
+  });
+
+  it('reads archived payroll amounts after the active draft has moved on', () => {
+    jasmine.clock().mockDate(new Date('2027-01-06T10:00:00Z'));
+    const { component } = createComponent();
+    expect(component.payrollMonth).toBe(1);
+    component.payrollMonth = 12;
+    component.payrollYear = 2026;
+    const row = (component as any).buildPayrollBreakdownRow({
+      paymentConfiguredMonthKey: '2027-01', paymentAmount: '150', paymentBankFee: '10',
+      payrollMonths: { '2026-12': { paymentConfiguredMonthKey: '2026-12',
+        paymentAmount: '100', paymentBankFee: '5', paymentManualAddition: '7', paymentAbsent: '3' } },
+    });
+    expect(row.net).toBe(109);
+    expect(row.configured).toBeTrue();
+    expect(row.employee.paymentAmount).toBe('100');
+    expect(component.givenMonth).toBe(1);
   });
 
   it('matches the employee page salary and bonus totals for the same saved draft', () => {

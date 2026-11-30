@@ -53,6 +53,7 @@ import {
   parseAmountPerformanceDayKey,
   sumAmountMapThroughDate,
 } from 'src/app/utils/amount-performance.util';
+import { defaultPayrollPeriod, employeeForPayrollPeriod, parsePayrollPeriod, payrollCalendarPeriod } from 'src/app/utils/payroll-period.util';
 import { isAmountPerformanceRoleEligible } from 'src/app/utils/amount-performance-role.util';
 import { buildEmployeePaymentSummary, EmployeePaymentSummary } from '../employee-payment-dialog/employee-payment-summary';
 import { buildEmployeeBonusSummary, EmployeeBonusSummary } from '../employee-payment-dialog/employee-bonus-summary';
@@ -529,6 +530,23 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
   attendanceComplete: boolean = true;
   currentDate = new Date();
   currentMonth = this.currentDate.getMonth() + 1;
+  selectedPaymentMonthKey = defaultPayrollPeriod().key;
+  get paymentMonth(): number { return parsePayrollPeriod(this.selectedPaymentMonthKey)!.month; }
+  get paymentYear(): number { return parsePayrollPeriod(this.selectedPaymentMonthKey)!.year; }
+  get paymentPeriodOptions(): string[] {
+    return [...new Set([defaultPayrollPeriod().key, payrollCalendarPeriod().key,
+      this.employee?.paymentConfiguredMonthKey || '', ...Object.keys(this.employee?.payrollMonths || {})])]
+      .filter((key) => !!parsePayrollPeriod(key)).sort().reverse();
+  }
+  paymentPeriodLabel(key: string): string {
+    const period = parsePayrollPeriod(key)!;
+    return `${this.time.monthFrenchNames[period.month - 1]} ${period.year}`;
+  }
+  onPaymentPeriodChange(): void {
+    if (!parsePayrollPeriod(this.selectedPaymentMonthKey)) return;
+    this.loadPaymentFields(employeeForPayrollPeriod(this.employee, this.selectedPaymentMonthKey));
+    this.ensurePaymentDraftForCurrentMonth();
+  }
   givenMonth: number = this.currentMonth;
   lastMonth: number = this.currentMonth === 1 ? 12 : this.currentMonth - 1;
   lastMonthYear: number =
@@ -3343,15 +3361,15 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
     const opening = !this.displayPayment;
     this.displayPayment = !this.displayPayment;
     if (opening) {
-      this.ensurePaymentDraftForCurrentMonth();
+      this.onPaymentPeriodChange();
     }
   }
 
   get employeePaymentSummary(): EmployeePaymentSummary {
     return buildEmployeePaymentSummary({
       employee: this.employee,
-      month: this.currentMonth,
-      year: this.year,
+      month: this.paymentMonth,
+      year: this.paymentYear,
       yearsAtCompany: Number(this.yearsAtCompany),
       net: this.totalPayments,
       base: this.paymentAmount,
@@ -3443,78 +3461,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
     this.paymentCode = this.employee.paymentCode
       ? this.employee.paymentCode
       : '';
-    this.paymentAmount = this.employee.paymentAmount
-      ? parseFloat(this.employee.paymentAmount)
-      : 0;
-    this.paymentIncreaseYears = this.employee.paymentIncreaseYears
-      ? parseFloat(this.employee.paymentIncreaseYears)
-      : 0;
-    this.paymentAbsent = this.employee.paymentAbsent
-      ? parseFloat(this.employee.paymentAbsent)
-      : 0;
-    this.paymentNothing = this.employee.paymentNothing
-      ? parseFloat(this.employee.paymentNothing)
-      : 0;
-    this.paymentLate = this.employee.paymentLate
-      ? parseFloat(this.employee.paymentLate)
-      : 0;
-    this.paymentManualWithdrawal = this.employee.paymentManualWithdrawal
-      ? parseFloat(this.employee.paymentManualWithdrawal)
-      : 0;
-    this.paymentManualWithdrawalReason = this.employee.paymentManualWithdrawalReason
-      ? this.employee.paymentManualWithdrawalReason
-      : '';
-    this.paymentManualAddition = this.employee.paymentManualAddition
-      ? parseFloat(this.employee.paymentManualAddition)
-      : 0;
-    this.paymentManualAdditionReason = this.employee.paymentManualAdditionReason
-      ? this.employee.paymentManualAdditionReason
-      : '';
-    this.paymentSignNote = this.employee.paymentSignNote
-      ? this.employee.paymentSignNote
-      : '';
-    this.paymentBankFee = this.employee.paymentBankFee
-      ? parseFloat(this.employee.paymentBankFee)
-      : 0;
-    this.paymentObjectiveWeekDeductionTotal =
-      this.employee.paymentObjectiveWeekDeductionTotal
-        ? parseFloat(this.employee.paymentObjectiveWeekDeductionTotal)
-        : 0;
-    this.paymentObjectiveWeekDeductions = Array.isArray(
-      this.employee.paymentObjectiveWeekDeductions
-    )
-      ? this.employee.paymentObjectiveWeekDeductions.map((d) =>
-          this.normalizeObjectiveDeduction(d)
-        )
-      : [];
-    if (
-      this.paymentObjectiveWeekDeductionTotal === 0 &&
-      this.paymentObjectiveWeekDeductions.length > 0
-    ) {
-      this.recomputeObjectiveWeekDeductionTotal();
-    }
-    this.paymentObjectiveWeekBonusTotal =
-      this.employee.paymentObjectiveWeekBonusTotal
-        ? parseFloat(this.employee.paymentObjectiveWeekBonusTotal)
-        : 0;
-    this.paymentObjectiveWeekBonuses = Array.isArray(
-      this.employee.paymentObjectiveWeekBonuses
-    )
-      ? this.employee.paymentObjectiveWeekBonuses.map((bonus) =>
-          this.normalizeObjectiveBonus(bonus)
-        )
-      : [];
-    this.paymentObjectiveWeekBonusesManuallyAdjusted =
-      this.employee.paymentObjectiveWeekBonusesManuallyAdjusted === true;
-    if (
-      this.paymentObjectiveWeekBonusTotal === 0 &&
-      this.paymentObjectiveWeekBonuses.length > 0
-    ) {
-      this.recomputeObjectiveWeekBonusTotal();
-    }
-    this.totalPayments = this.employee.totalPayments
-      ? parseFloat(this.employee.totalPayments)
-      : 0;
+    this.loadPaymentFields(employeeForPayrollPeriod(this.employee, this.selectedPaymentMonthKey));
     this.contractSignVisible = this.employee.contractSignVisible
       ? this.employee.contractSignVisible
       : 'false';
@@ -3538,6 +3485,81 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
       this.weekObjectiveBonusStartDate = this.time.getTodaysDateYearMonthDay();
     }
     this.updateWeekObjectiveBonusPreview();
+  }
+
+  private loadPaymentFields(payment: Employee): void {
+    this.paymentAmount = payment.paymentAmount
+      ? parseFloat(payment.paymentAmount)
+      : 0;
+    this.paymentIncreaseYears = payment.paymentIncreaseYears
+      ? parseFloat(payment.paymentIncreaseYears)
+      : 0;
+    this.paymentAbsent = payment.paymentAbsent
+      ? parseFloat(payment.paymentAbsent)
+      : 0;
+    this.paymentNothing = payment.paymentNothing
+      ? parseFloat(payment.paymentNothing)
+      : 0;
+    this.paymentLate = payment.paymentLate
+      ? parseFloat(payment.paymentLate)
+      : 0;
+    this.paymentManualWithdrawal = payment.paymentManualWithdrawal
+      ? parseFloat(payment.paymentManualWithdrawal)
+      : 0;
+    this.paymentManualWithdrawalReason = payment.paymentManualWithdrawalReason
+      ? payment.paymentManualWithdrawalReason
+      : '';
+    this.paymentManualAddition = payment.paymentManualAddition
+      ? parseFloat(payment.paymentManualAddition)
+      : 0;
+    this.paymentManualAdditionReason = payment.paymentManualAdditionReason
+      ? payment.paymentManualAdditionReason
+      : '';
+    this.paymentSignNote = payment.paymentSignNote
+      ? payment.paymentSignNote
+      : '';
+    this.paymentBankFee = payment.paymentBankFee
+      ? parseFloat(payment.paymentBankFee)
+      : 0;
+    this.paymentObjectiveWeekDeductionTotal =
+      payment.paymentObjectiveWeekDeductionTotal
+        ? parseFloat(payment.paymentObjectiveWeekDeductionTotal)
+        : 0;
+    this.paymentObjectiveWeekDeductions = Array.isArray(
+      payment.paymentObjectiveWeekDeductions
+    )
+      ? payment.paymentObjectiveWeekDeductions.map((d) =>
+          this.normalizeObjectiveDeduction(d)
+        )
+      : [];
+    if (
+      this.paymentObjectiveWeekDeductionTotal === 0 &&
+      this.paymentObjectiveWeekDeductions.length > 0
+    ) {
+      this.recomputeObjectiveWeekDeductionTotal();
+    }
+    this.paymentObjectiveWeekBonusTotal =
+      payment.paymentObjectiveWeekBonusTotal
+        ? parseFloat(payment.paymentObjectiveWeekBonusTotal)
+        : 0;
+    this.paymentObjectiveWeekBonuses = Array.isArray(
+      payment.paymentObjectiveWeekBonuses
+    )
+      ? payment.paymentObjectiveWeekBonuses.map((bonus) =>
+          this.normalizeObjectiveBonus(bonus)
+        )
+      : [];
+    this.paymentObjectiveWeekBonusesManuallyAdjusted =
+      payment.paymentObjectiveWeekBonusesManuallyAdjusted === true;
+    if (
+      this.paymentObjectiveWeekBonusTotal === 0 &&
+      this.paymentObjectiveWeekBonuses.length > 0
+    ) {
+      this.recomputeObjectiveWeekBonusTotal();
+    }
+    this.totalPayments = payment.totalPayments
+      ? parseFloat(payment.totalPayments)
+      : 0;
   }
 
   computeTotalBonusAmount() {
@@ -4249,8 +4271,8 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
   }
 
   private prefillPaymentDeductions() {
-    this.applyAttendanceDeductionsForMonth(this.currentMonth, this.year);
-    this.applyWeeklyObjectiveDeductionsForMonth(this.currentMonth, this.year);
+    this.applyAttendanceDeductionsForMonth(this.paymentMonth, this.paymentYear);
+    this.applyWeeklyObjectiveDeductionsForMonth(this.paymentMonth, this.paymentYear);
     this.computeTotalPayment();
   }
 
@@ -4259,18 +4281,22 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
   }
 
   private currentPaymentMonthKey(): string {
-    return this.paymentMonthKey(this.currentMonth, this.year);
+    return this.paymentMonthKey(this.paymentMonth, this.paymentYear);
   }
 
   private isPaymentConfiguredForCurrentMonth(): boolean {
     return (
-      (this.employee?.paymentConfiguredMonthKey || '') ===
+      (employeeForPayrollPeriod(this.employee, this.selectedPaymentMonthKey)?.paymentConfiguredMonthKey || '') ===
       this.currentPaymentMonthKey()
     );
   }
 
   private ensurePaymentDraftForCurrentMonth() {
     if (this.isPaymentConfiguredForCurrentMonth()) {
+      if (this.selectedPaymentMonthKey < payrollCalendarPeriod().key) {
+        this.computeTotalPayment();
+        return;
+      }
       if (usesAttendanceOnlyPayroll(this.employee?.role)) {
         this.paymentObjectiveWeekDeductions = [];
         this.paymentObjectiveWeekBonuses = [];
@@ -4281,13 +4307,13 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
       }
       this.paymentObjectiveWeekDeductions = this.filterObjectiveDeductionsForMonth(
         this.paymentObjectiveWeekDeductions || [],
-        this.currentMonth,
-        this.year
+        this.paymentMonth,
+        this.paymentYear
       );
       this.paymentObjectiveWeekBonuses = this.filterObjectiveBonusesForMonth(
         this.paymentObjectiveWeekBonuses || [],
-        this.currentMonth,
-        this.year
+        this.paymentMonth,
+        this.paymentYear
       );
       if (
         !this.employee.paidPaymentThisMonth &&
@@ -4295,8 +4321,8 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
       ) {
         this.paymentObjectiveWeekBonuses =
           this.computeWeeklyObjectiveAdjustments(
-            this.currentMonth,
-            this.year
+            this.paymentMonth,
+            this.paymentYear
           ).bonuses.sort((a, b) => a.start.localeCompare(b.start));
       }
       this.recomputeObjectiveWeekDeductionTotal();
@@ -4305,7 +4331,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
       return;
     }
 
-    // New month draft: recompute from current-month attendance/objective only.
+    // New earned-month draft: recompute only that period; leave stored months intact.
     this.prefillPaymentDeductions();
     this.paymentManualWithdrawal = 0;
     this.paymentManualWithdrawalReason = '';
@@ -6921,7 +6947,8 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
     try {
       await this.data.updateEmployeePaymentInfo(this.employee);
       const blob = await this.compute.generatePaymentCheck(
-        this.employee,
+        { ...employeeForPayrollPeriod(this.employee, this.selectedPaymentMonthKey),
+          paymentConfiguredMonthKey: this.selectedPaymentMonthKey },
         'Paiement',
         this.totalPayments.toString(),
         {
@@ -7562,7 +7589,9 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
 
       employee.salaryPaid = amountNumber.toString();
       const context = total === 'bonus' ? 'bonus' : 'paiement';
-      await this.data.addPaymentToEmployee(employee, context);
+      await this.data.addPaymentToEmployee(
+        employee, context, total === 'bonus' ? undefined : this.selectedPaymentMonthKey
+      );
 
       return url;
     } catch (error) {

@@ -4,6 +4,82 @@ import { of } from 'rxjs';
 import { DataService } from './data.service';
 
 describe('DataService', () => {
+  describe('monthly salary preservation', () => {
+    let stored: any;
+    let transactionSet: jasmine.Spy;
+    let directSet: jasmine.Spy;
+    let doc: jasmine.Spy;
+    let runTransaction: jasmine.Spy;
+    let service: DataService;
+    beforeEach(() => {
+      stored = { uid: 'employee', paymentConfiguredMonthKey: '2026-11', paymentAmount: '100',
+        paymentManualAddition: '7', paymentSignNote: 'Novembre', totalPayments: '107' };
+      transactionSet = jasmine.createSpy('transaction.set');
+      directSet = jasmine.createSpy('set').and.resolveTo();
+      const ref = { path: 'users/site/employees/employee' };
+      doc = jasmine.createSpy('doc').and.returnValue({ ref, set: directSet });
+      runTransaction = jasmine.createSpy('runTransaction').and.callFake(async (callback: any) => {
+        const result = await callback({
+          get: async () => ({ exists: true, data: () => stored }),
+          set: transactionSet,
+        });
+        stored = { ...stored, ...transactionSet.calls.mostRecent().args[1] };
+        return result;
+      });
+      service = Object.create(DataService.prototype);
+      Object.assign(service, { afs: { doc, firestore: { runTransaction } },
+        auth: { currentUser: { uid: 'site' } }, time: { todaysDate: () => '12-10-2026-10-0-0' } });
+    });
+
+    it('reads the latest server draft before archiving it and atomically saves both months', async () => {
+      await service.updateEmployeeFieldsForUser('site', 'employee', {
+        paymentConfiguredMonthKey: '2026-12', paymentAmount: '120', totalPayments: '120',
+      });
+      expect(doc).toHaveBeenCalledOnceWith('users/site/employees/employee');
+      expect(runTransaction).toHaveBeenCalledTimes(1);
+      expect(directSet).not.toHaveBeenCalled();
+      expect(stored.payrollMonths['2026-11'].paymentManualAddition).toBe('7');
+      expect(stored.payrollMonths['2026-11'].paymentSignNote).toBe('Novembre');
+      expect(stored.payrollMonths['2026-12'].totalPayments).toBe('120');
+      expect(stored.paymentConfiguredMonthKey).toBe('2026-12');
+      const oldEmployee = { uid: 'employee', paymentConfiguredMonthKey: '2026-11',
+        paymentAmount: '100', paymentManualAddition: '9', totalPayments: '109' };
+      await service.updateEmployeePaymentInfo(oldEmployee);
+      expect(stored.paymentAmount).toBe('120');
+      expect(stored.paymentConfiguredMonthKey).toBe('2026-12');
+      expect(stored.payrollMonths['2026-11'].totalPayments).toBe('109');
+      expect(oldEmployee.paymentConfiguredMonthKey).toBe('2026-12');
+    });
+
+    it('leaves both drafts intact when the transaction fails', async () => {
+      const before = JSON.stringify(stored);
+      runTransaction.and.rejectWith(new Error('offline'));
+      await expectAsync(service.updateEmployeeFieldsForUser('site', 'employee', {
+        paymentConfiguredMonthKey: '2026-12', paymentAmount: '120',
+      })).toBeRejectedWithError('offline');
+      expect(JSON.stringify(stored)).toBe(before);
+      expect(directSet).not.toHaveBeenCalled();
+    });
+
+    it('records the earned month with a late salary signature without changing its actual date', async () => {
+      await service.addPaymentToEmployee({ uid: 'employee', salaryPaid: '107',
+        paymentConfiguredMonthKey: '2026-12' }, 'paiement', '2026-11');
+      const write = directSet.calls.mostRecent().args[0];
+      const key = Object.keys(write.payments)[0];
+      expect(key.startsWith('12-10-2026-10-0-0-')).toBeTrue();
+      expect(write.payments[key]).toBe('107');
+      expect(write.paymentPeriods[key]).toBe('2026-11');
+    });
+
+    it('keeps bonuses and unrelated employee settings on their existing write paths', async () => {
+      await service.addPaymentToEmployee({ uid: 'employee', salaryPaid: '10' }, 'bonus');
+      expect(directSet.calls.mostRecent().args[0].paymentPeriods).toBeUndefined();
+      await service.updateEmployeeFieldsForUser('site', 'employee', { paymentBankProvider: 'Equity' });
+      expect(directSet).toHaveBeenCalledWith({ paymentBankProvider: 'Equity' }, { merge: true });
+      expect(runTransaction).not.toHaveBeenCalled();
+    });
+  });
+
   describe('ranking placement month history', () => {
     let docs: any[];
     let get: jasmine.Spy;

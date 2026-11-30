@@ -49,6 +49,7 @@ import {
 import { isLoanBudgetExempt } from '../utils/pending-loan-budget.util';
 import { RemainingLoanMonthEndSnapshot } from '../models/remaining-loan-month-end';
 import { safeMediaDiagnosticText } from '../utils/media-error-diagnostics.util';
+import { defaultPayrollPeriod, parsePayrollPeriod, payrollConfigurationWrite } from '../utils/payroll-period.util';
 import { uploadAuditAudioBytes } from '../utils/audit-audio-upload.util';
 import type { UploadMetadata } from 'firebase/storage';
 import firebase from 'firebase/compat/app'; // ① NEW
@@ -1931,7 +1932,22 @@ export class DataService {
       totalPayments: employee.totalPayments,
     };
 
-    return employeeRef.set(data, { merge: true });
+    return this.savePayrollConfiguration(employeeRef, data).then((saved) => {
+      Object.assign(employee, saved);
+    });
+  }
+
+  private async savePayrollConfiguration(
+    employeeRef: AngularFirestoreDocument<Employee>, fields: Partial<Employee>
+  ): Promise<Partial<Employee>> {
+    return this.afs.firestore.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(employeeRef.ref);
+      if (!snapshot.exists) throw new Error('Employé introuvable.');
+      const current = snapshot.data() as Employee;
+      const write = payrollConfigurationWrite(current, fields);
+      transaction.set(employeeRef.ref, write, { merge: true });
+      return { ...current, ...write };
+    });
   }
 
   toggleEmployeeCheckVisibility(employee: Employee) {
@@ -3935,7 +3951,7 @@ export class DataService {
     };
     return employeeRef.set(data, { merge: true });
   }
-  addPaymentToEmployee(employee: Employee, context: string = '') {
+  addPaymentToEmployee(employee: Employee, context: string = '', earnedMonthKey?: string) {
     const employeeRef: AngularFirestoreDocument<Employee> = this.afs.doc(
       `users/${this.auth.currentUser.uid}/employees/${employee.uid}`
     );
@@ -3951,11 +3967,17 @@ export class DataService {
     }
     const paymentKey = keyParts.join('-');
 
-    const data = {
+    const data: Partial<Employee> = {
       payments: {
         [paymentKey]: `${employee.salaryPaid}`,
       },
     };
+    if (safeContext === 'paiement' || safeContext === 'payment') {
+      data.paymentPeriods = {
+        [paymentKey]: parsePayrollPeriod(earnedMonthKey)?.key ||
+          parsePayrollPeriod(employee.paymentConfiguredMonthKey)?.key || defaultPayrollPeriod().key,
+      };
+    }
     return employeeRef.set(data, { merge: true });
   }
   updateEmployeePaymentCode(employee: Employee) {
@@ -4968,6 +4990,9 @@ export class DataService {
       `users/${userId}/employees/${employeeId}`
     );
 
+    if (fields.paymentConfiguredMonthKey !== undefined) {
+      return this.savePayrollConfiguration(employeeRef, fields).then(() => undefined);
+    }
     return employeeRef.set(fields, { merge: true });
   }
 
