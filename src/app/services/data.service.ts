@@ -5,7 +5,7 @@ import {
   AngularFirestoreDocument,
 } from '@angular/fire/compat/firestore/';
 import { LocationCoordinates, User } from '../models/user';
-import { firstValueFrom, Observable } from 'rxjs';
+import { firstValueFrom, Observable, shareReplay } from 'rxjs';
 import { AngularFireAuth } from '@angular/fire/compat/auth';
 import { AuthService } from './auth.service';
 import { Client, ClientGalleryPicture, Comment } from '../models/client';
@@ -140,6 +140,34 @@ interface EmployeeTotalsSnapshot {
   providedIn: 'root',
 })
 export class DataService {
+  private liveMonthDayTotals?: Map<string, { updates: Observable<void>; snapshot?: EmployeeTotalsSnapshot }>;
+
+  /** One shared monthly listener; each payment delivers only changed documents.
+   * Cards and charts read this same snapshot without another server query. */
+  watchEmployeeMonthTotals(monthKey: string): Observable<void> {
+    const key = `${this.auth?.currentUser?.uid || ''}|${monthKey}`;
+    const streams = this.liveMonthDayTotals ||= new Map();
+    const existing = streams.get(key);
+    if (existing) return existing.updates;
+    const entry = { updates: null! as Observable<void>, snapshot: undefined as EmployeeTotalsSnapshot | undefined };
+    entry.updates = new Observable<void>((subscriber) => {
+      entry.snapshot = undefined;
+      streams.set(key, entry);
+      const stop = this.afs.firestore.collectionGroup('dayTotals').where('monthKey', '==', monthKey)
+        .onSnapshot((snapshot) => {
+          entry.snapshot = snapshot;
+          // A pre-listener get must never replace this newer live snapshot.
+          this.monthDayTotalReads?.delete(key);
+          subscriber.next();
+        }, (error) => subscriber.error(error));
+      return () => {
+        stop();
+        if (streams.get(key) === entry) streams.delete(key);
+      };
+    }).pipe(shareReplay({ bufferSize: 1, refCount: true }));
+    return entry.updates;
+  }
+
   private monthDayTotalReads?: Map<string, { expires: number; pending: boolean; read: Promise<EmployeeTotalsSnapshot> }>;
   private trimMonthDayTotalReads(): void {
     const cache = this.monthDayTotalReads;
@@ -156,6 +184,9 @@ export class DataService {
   private readMonthDayTotals(monthKey: string): Promise<EmployeeTotalsSnapshot> {
     const cache = this.monthDayTotalReads ||= new Map();
     const key = `${this.auth?.currentUser?.uid || ''}|${monthKey}`;
+    const live = this.liveMonthDayTotals?.get(key);
+    if (live) return live.snapshot ? Promise.resolve(live.snapshot)
+      : firstValueFrom(live.updates).then(() => live.snapshot!);
     const cached = cache.get(key);
     if (cached && (cached.pending || cached.expires > Date.now())) return cached.read;
     const entry = { expires: 0, pending: true, read: null! as Promise<EmployeeTotalsSnapshot> };

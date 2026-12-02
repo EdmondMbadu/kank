@@ -446,7 +446,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
   allEmployeesAll: Employee[] = []; // includes inactive, used for partner merge
   presenceCalendarOpen = false;
   presenceAnalyticsOpen = false;
-  presenceAnalyticsIncludeToday = false;
+  presenceAnalyticsIncludeToday = true;
   presenceAnalyticsLoading = false;
   presenceAnalyticsError = '';
   presenceAnalyticsComponent: Type<unknown> | null = null;
@@ -619,6 +619,9 @@ export class TeamRankingMonthComponent implements OnDestroy {
   > = {};
   private amountPerformancePending?: { key: string; work: Promise<void> };
   private amountPerformanceLoadedKey = '';
+  private amountLiveSub?: Subscription;
+  private amountLiveKey = '';
+  private amountLiveRevision = 0;
   private amountPerformanceLoadingKey = '';
   private amountPerformanceRequestId = 0;
 
@@ -5150,6 +5153,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.stopLiveAmountPerformance();
     this.closeRankingDetails();
     this.presenceAnalyticsDestroyed = true;
     if (this.habitualDayTimer) clearInterval(this.habitualDayTimer);
@@ -5659,6 +5663,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
     }
 
     this.amountPerformanceLoading = false;
+    this.stopLiveAmountPerformance();
     this.presenceAmountError = '';
     this.sortEmployeesByPerformance();
     this.setGraphics();
@@ -5669,6 +5674,8 @@ export class TeamRankingMonthComponent implements OnDestroy {
     this.performanceMetricMode = mode;
     if (mode === 'amount') {
       await this.loadAmountPerformancePreview();
+    } else {
+      this.stopLiveAmountPerformance();
     }
     this.sortEmployeesByPerformance();
   }
@@ -5694,6 +5701,35 @@ export class TeamRankingMonthComponent implements OnDestroy {
 
   private amountPerformanceBusinessDate(): Date {
     return amountPerformanceBusinessDate();
+  }
+
+  private stopLiveAmountPerformance(): void {
+    this.amountLiveSub?.unsubscribe();
+    this.amountLiveSub = undefined;
+    this.amountLiveKey = '';
+  }
+
+  private watchLiveAmountPerformance(): void {
+    const monthKey = `${this.givenYear}-${String(this.givenMonth).padStart(2, '0')}`;
+    const key = `${this.auth.currentUser?.uid || ''}|${monthKey}`;
+    if (this.amountLiveKey === key) return;
+    this.stopLiveAmountPerformance();
+    this.amountLiveKey = key;
+    this.amountLiveSub = this.data.watchEmployeeMonthTotals(monthKey).subscribe({
+      next: () => {
+        this.amountLiveRevision++;
+        this.amountPerformanceLoadedKey = '';
+        this.presenceAmountHistory = null;
+        this.presenceAmountRequestId++;
+        this.presenceAmountLoadingKey = '';
+        void this.loadAmountPerformancePreview().then(() => this.loadPresenceAmountHistory());
+      },
+      error: (error) => {
+        console.error('Live amount performance unavailable:', error);
+        this.amountLiveKey = '';
+        this.amountPerformanceError = 'Actualisation en direct indisponible. Réessayez.';
+      },
+    });
   }
 
   get amountPerformancePeriodLabel(): string {
@@ -5823,7 +5859,8 @@ export class TeamRankingMonthComponent implements OnDestroy {
       (this.allUsers || []).map((user) => sumAmountMapThroughDate(user.dailyReimbursement, Number(this.givenMonth), Number(this.givenYear), this.amountPerformanceBusinessDate())).join(','),
       this.givenYear,
       this.givenMonth,
-      pointBusinessDay(new Date(Date.now() - 86400000)),
+      pointBusinessDay(),
+      this.amountLiveRevision,
     ].join('|');
   }
 
@@ -5838,6 +5875,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
 
   private loadAmountPerformancePreview(): Promise<void> {
     if (!this.isAmountPerformanceMode) return Promise.resolve();
+    this.watchLiveAmountPerformance();
     const key = this.amountPerformanceCacheKey();
     if (this.amountPerformancePending?.key === key) return this.amountPerformancePending.work;
     const work = this.calculateAmountPerformancePreview().finally(() => {

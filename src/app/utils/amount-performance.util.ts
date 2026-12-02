@@ -27,16 +27,18 @@ export interface AmountPerformanceSummary {
 }
 
 /** A calendar date for calculations, independent of the browser's timezone.
- * Monthly performance excludes the unfinished Kinshasa day by default. */
-export function amountPerformanceBusinessDate(now = new Date(), includeToday = false): Date {
+ * Include today's captured workload and collections together for live performance. */
+export function amountPerformanceBusinessDate(now = new Date(), includeToday = true): Date {
   const calendar = new Date(now.getTime() + 3600000 - (includeToday ? 0 : 86400000));
   return new Date(calendar.getUTCFullYear(), calendar.getUTCMonth(), calendar.getUTCDate());
 }
 
 export function amountPerformancePeriodLabel(summary: AmountPerformanceSummary | null): string {
   const date = summary?.throughDate;
-  return date ? `Du 1er au ${new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }).format(date)} · Journées terminées (Kinshasa)`
-    : 'Aucune journée terminée dans ce mois (Kinshasa)';
+  const today = amountPerformanceBusinessDate();
+  const live = date?.getTime() === today.getTime();
+  return date ? `Du 1er au ${new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }).format(date)} · ${live ? 'Journée en cours incluse · ' : ''}Kinshasa`
+    : 'Aucune journée dans ce mois (Kinshasa)';
 }
 
 /** Round the final label only. Ratios, ordering and graph geometry keep precision. */

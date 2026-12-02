@@ -288,6 +288,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
       return;
     }
     this.viewAsMode = mode;
+    if (!this.isAmountPerformanceMode) this.stopLiveAmountPerformance();
     if (this.isAmountPerformanceMode && this.employee?.uid) {
       void Promise.all([
         this.loadAmountPerformancePreview(),
@@ -362,6 +363,10 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
   amountPerformanceError = '';
   private amountPerformancePending?: { key: string; work: Promise<void> };
   private amountPerformanceLoadedKey = '';
+  private amountLiveSub?: Subscription;
+  private amountLiveKey = '';
+  private amountLiveRevision = 0;
+  private monthlyDayTotalsRequestId = 0;
   private amountPerformanceRequestId = 0;
   historicalAmountPerformanceLoading = false;
   historicalAmountPerformanceError = '';
@@ -758,6 +763,9 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
       this.refreshHabitualPerformance();
       this.updateEmployeePaymentPerformanceLocation();
       this.recomputeInvestigationMonthlyPerformance();
+      if (this.isAmountPerformanceMode && this.employee?.uid) {
+        void Promise.all([this.loadAmountPerformancePreview(), this.loadHistoricalAmountPerformance()]);
+      }
     });
     if (this.auth.isAdmninistrator) this.isAuthorized = true;
     this.attendanceTargetDate = this.resolveAttendanceTargetDate('today');
@@ -772,6 +780,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
       });
   }
   ngOnDestroy(): void {
+    this.stopLiveAmountPerformance();
     if (this.habitualDayTimer) clearInterval(this.habitualDayTimer);
     this.employeesSub?.unsubscribe();
     this.individualReviewsSub?.unsubscribe();
@@ -2754,7 +2763,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
     const today = pointBusinessDay();
     const [month, , year] = today.split('-').map(Number);
     const collected = this.usesSiteAmountPerformanceScope()
-      ? sumAmountMapThroughDate(Object.fromEntries(Object.entries(this.auth.currentUser?.dailyReimbursement || {})
+      ? sumAmountMapThroughDate(Object.fromEntries(Object.entries(this.amountPerformanceCollections())
           .filter(([key]) => key.split('-').slice(0, 3).join('-') === today)
           .map(([key, value]) => [key, String(value)])), month, year, amountPerformanceBusinessDate(new Date(), true))
       : undefined;
@@ -2796,6 +2805,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
     }
 
     if (!nowUsingAmount) {
+      this.stopLiveAmountPerformance();
       this.amountPerformanceLoading = false;
     }
 
@@ -2873,6 +2883,8 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
         this.loadAmountPerformancePreview(),
         this.loadHistoricalAmountPerformance(),
       ]);
+    } else {
+      this.stopLiveAmountPerformance();
     }
     this.updatePerformanceGraphics(
       this.rangeValueFromPerformanceKey(this.performanceActiveRange)
@@ -2891,6 +2903,47 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
 
   private amountPerformanceBusinessDate(): Date {
     return amountPerformanceBusinessDate();
+  }
+
+  private stopLiveAmountPerformance(): void {
+    this.amountLiveSub?.unsubscribe();
+    this.amountLiveSub = undefined;
+    this.amountLiveKey = '';
+  }
+
+  private amountPerformanceCollections(): Record<string, string> {
+    return this.allLocations.find((owner) => owner.uid === this.auth.currentUser?.uid)?.dailyReimbursement
+      || this.auth.currentUser?.dailyReimbursement || {};
+  }
+
+  private watchLiveAmountPerformance(): void {
+    const month = Number(this.givenMonth), year = Number(this.givenYear);
+    const monthKey = this.mmKey(year, month);
+    const key = `${this.auth.currentUser?.uid || ''}|${monthKey}`;
+    if (this.amountLiveKey === key) return;
+    this.stopLiveAmountPerformance();
+    this.amountLiveKey = key;
+    this.amountLiveSub = this.data.watchEmployeeMonthTotals(monthKey).subscribe({
+      next: () => {
+        const revision = ++this.amountLiveRevision;
+        this.amountPerformanceLoadedKey = '';
+        this.historicalAmountPerformanceLoadedKey = '';
+        void this.loadDayTotalsForMonth(month, year).then(async () => {
+          if (this.amountLiveKey !== key || this.amountLiveRevision !== revision || !this.isAmountPerformanceMode) return;
+          this.generateCollectionsTable(month, year);
+          await Promise.all([this.loadAmountPerformancePreview(), this.loadHistoricalAmountPerformance()]);
+          this.updatePerformanceGraphics(this.rangeValueFromPerformanceKey(this.performanceActiveRange));
+        }).catch((error) => {
+          console.error('Live employee amount performance unavailable:', error);
+          this.amountPerformanceError = 'Actualisation en direct indisponible. Réessayez.';
+        });
+      },
+      error: (error) => {
+        console.error('Live employee totals unavailable:', error);
+        this.amountLiveKey = '';
+        this.amountPerformanceError = 'Actualisation en direct indisponible. Réessayez.';
+      },
+    });
   }
 
   get amountPerformancePeriodLabel(): string {
@@ -2914,7 +2967,9 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
       employeeSet,
       this.givenYear,
       this.givenMonth,
-      pointBusinessDay(new Date(Date.now() - 86400000)),
+      pointBusinessDay(),
+      this.amountLiveRevision,
+      JSON.stringify(this.amountPerformanceCollections()),
     ].join('|');
   }
 
@@ -2931,6 +2986,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
 
   private loadAmountPerformancePreview(): Promise<void> {
     if (!this.isAmountPerformanceMode) return Promise.resolve();
+    this.watchLiveAmountPerformance();
     const key = this.amountPerformanceCacheKey();
     if (this.amountPerformancePending?.key === key) return this.amountPerformancePending.work;
     const work = this.calculateAmountPerformancePreview().finally(() => {
@@ -3004,7 +3060,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
           asOf,
         });
         collectedOverrideFc = sumAmountMapThroughDate(
-          this.auth.currentUser?.dailyReimbursement,
+          this.amountPerformanceCollections(),
           month,
           year,
           asOf
@@ -3058,7 +3114,8 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
       .filter(Boolean)
       .sort()
       .join(',');
-    return [ownerUid, this.employee?.uid || '', employeeKey, this.performanceActiveRange, pointBusinessDay(new Date(Date.now() - 86400000))].join('|');
+    return [ownerUid, this.employee?.uid || '', employeeKey, this.performanceActiveRange, pointBusinessDay(), this.amountLiveRevision,
+      JSON.stringify(this.amountPerformanceCollections())].join('|');
   }
 
   private async fetchEmployeeAmountHistory(ownerUid: string, employeeUid: string): Promise<AmountPerformanceDayRecord[]> {
@@ -3101,7 +3158,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
         asOf,
       });
       collectedOverrideFc = sumAmountMapThroughDate(
-        this.auth.currentUser?.dailyReimbursement,
+        this.amountPerformanceCollections(),
         month,
         year,
         asOf
@@ -4583,6 +4640,8 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
     return `${dayName} ${date.getDate()} ${monthName} ${date.getFullYear()}`;
   }
   private resetEmployeeState(): void {
+    this.stopLiveAmountPerformance();
+    this.monthlyDayTotalsRequestId++;
     this.auditScopedSub?.unsubscribe();
     this.auditLegacySub?.unsubscribe();
     this.auditReceipts = [];
@@ -9891,15 +9950,18 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
     month: number,
     year: number
   ): Promise<void> {
+    const requestId = ++this.monthlyDayTotalsRequestId;
     this.monthlyDayTotals = {};
     this.monthlyDayTotalsLoadedKey = '';
     const ownerUid = this.auth.currentUser?.uid;
     const empUid = this.employee?.uid;
     if (!ownerUid || !empUid) return;
 
+    if (this.isAmountPerformanceMode) this.watchLiveAmountPerformance();
+
     const monthKey = this.mmKey(year, month);
     const records = await this.fetchEmployeeAmountRecordsForMonth(ownerUid, empUid, month, year);
-    if (this.auth.currentUser?.uid !== ownerUid || this.employee?.uid !== empUid ||
+    if (requestId !== this.monthlyDayTotalsRequestId || this.auth.currentUser?.uid !== ownerUid || this.employee?.uid !== empUid ||
         Number(this.givenMonth) !== month || Number(this.givenYear) !== year) return;
     this.monthlyDayTotals = Object.fromEntries(records.map((record) => [record.dayKey, record]));
     this.monthlyDayTotalsLoadedKey = monthKey;

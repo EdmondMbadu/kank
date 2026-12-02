@@ -1,10 +1,39 @@
 import { TeamRankingMonthComponent } from './team-ranking-month.component';
 import { EmployeePageComponent } from 'src/app/shrink/employee-page/employee-page.component';
-import { BehaviorSubject, of, Subject } from 'rxjs';
+import { BehaviorSubject, NEVER, of, Subject } from 'rxjs';
 import { TimeService } from 'src/app/services/time.service';
 import { rotationPayrollTransferFields } from 'src/app/utils/rotation-payroll-transfer.util';
 
 describe('TeamRankingMonthComponent', () => {
+  it('updates a payment in the open ranking against today’s target and releases its listener', async () => {
+    const { component, auth, data } = createComponent();
+    jasmine.clock().mockDate(new Date('2026-12-02T07:00:00Z'));
+    auth.isAdmin = true; auth.currentUser = { uid: 'admin' };
+    component.givenMonth = 12; component.givenYear = 2026;
+    const site = { uid: 'site', dailyReimbursement: { '12-1-2026': '70000', '12-2-2026': '0' } };
+    const manager = { uid: 'manager', role: 'Manager', status: 'Travaille', tempUser: site };
+    component.allUsers = [site]; component.allEmployeesAll = [manager];
+    component.filterAndInitializeEmployees([manager], []);
+    const changes = new Subject<void>();
+    data.watchEmployeeMonthTotals.and.returnValue(changes);
+    let paidToday = 0;
+    spyOn<any>(component, 'fetchEmployeeAmountRecordsForMonth').and.callFake(async () => [
+      { dayKey: '12-1-2026', expected: 300000, total: 70000, expectedPresent: true, totalPresent: true },
+      { dayKey: '12-2-2026', expected: 400000, total: paidToday, expectedPresent: true, totalPresent: true },
+    ]);
+    await component.setPerformanceMetricMode('amount');
+    expect(component.employeePerformancePercent(manager)).toBe(10);
+    paidToday = 70000; site.dailyReimbursement['12-2-2026'] = '70000';
+    changes.next();
+    await (component as any).loadAmountPerformancePreview();
+    expect(component.employeeAmountPerformanceSummary(manager)?.expectedFc).toBe(700000);
+    expect(component.employeePerformancePercent(manager)).toBe(20);
+    expect(component.currentPerformancePercent).toBe(20);
+    expect(data.watchEmployeeMonthTotals).toHaveBeenCalledTimes(1);
+    await component.setPerformanceMetricMode('legacy');
+    expect(changes.observed).toBeFalse();
+  });
+
   it('rounds the final labels upward while ranking by the original precise percentages', () => {
     const { component, auth } = createComponent();
     auth.isAdmin = true; component.performanceMetricMode = 'amount';
@@ -110,6 +139,7 @@ describe('TeamRankingMonthComponent', () => {
         Number(value) / 3000,
     } as any;
     const data = {
+      watchEmployeeMonthTotals: jasmine.createSpy('watchEmployeeMonthTotals').and.returnValue(NEVER),
       getEmployeePaymentHistoryForMonth: jasmine.createSpy('getEmployeePaymentHistoryForMonth').and.resolveTo([]),
       getEmployeeDayTotalsForDay: jasmine
         .createSpy('getEmployeeDayTotalsForDay')
@@ -1313,7 +1343,7 @@ describe('TeamRankingMonthComponent', () => {
     expect(component.currentPerformancePercent).toBeCloseTo(66.67, 2);
   });
 
-  it('uses only completed days for every role and joins overlapping amount calculations', async () => {
+  it('includes today for every role and joins overlapping amount calculations', async () => {
     const { component, auth } = createComponent();
     jasmine.clock().mockDate(new Date('2026-12-02T07:00:00Z'));
     auth.isAdmin = true;
@@ -1325,13 +1355,13 @@ describe('TeamRankingMonthComponent', () => {
     component.filterAndInitializeEmployees(component.allEmployeesAll, []);
     const fetch = spyOn<any>(component, 'fetchEmployeeAmountRecordsForMonth').and.callFake(async (_owner: string, employee: string) => [
       { dayKey: '12-1-2026', expected: employee === 'naomie' ? 175000 : 122500, total: employee === 'naomie' ? 70000 : 0, expectedPresent: true, totalPresent: true },
-      { dayKey: '12-2-2026', expected: employee === 'naomie' ? 147500 : 460000, total: 50000, expectedPresent: true, totalPresent: true },
+      { dayKey: '12-2-2026', expected: employee === 'naomie' ? 147500 : 460000, total: employee === 'naomie' ? 50000 : 0, expectedPresent: true, totalPresent: true },
     ]);
     await Promise.all([component.setPerformanceMetricMode('amount'), component.setPerformanceMetricMode('amount')]);
     const summary = component.employeeAmountPerformanceSummary(manager)!;
-    expect(summary.expectedFc).toBe(297500); expect(summary.collectedFc).toBe(70000);
-    expect(summary.percent).toBeCloseTo(23.52941176);
-    expect(component.amountPerformancePeriodLabel).toContain('1 décembre 2026');
+    expect(summary.expectedFc).toBe(905000); expect(summary.collectedFc).toBe(120000);
+    expect(summary.percent).toBeCloseTo(120000 / 905000 * 100);
+    expect(component.amountPerformancePeriodLabel).toContain('2 décembre 2026');
     expect(fetch).toHaveBeenCalledTimes(2);
     const key = (component as any).amountPerformanceCacheKey();
     jasmine.clock().mockDate(new Date('2026-12-02T23:00:01Z'));

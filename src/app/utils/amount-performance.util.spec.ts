@@ -38,32 +38,32 @@ describe('amount performance', () => {
     const missingTarget = buildAmountPerformanceSummary({ records: [record('12-1-2026', 14000, 0, false)], month: 12, year: 2026, asOf: new Date(2026, 11, 1) });
     expect(missingTarget.percent).toBeNull();
   });
-  it('keeps the same completed Kinshasa date across UTC and browser calendar boundaries', () => {
+  it('keeps the same current Kinshasa date across UTC and browser calendar boundaries', () => {
     const beforeMidnight = amountPerformanceBusinessDate(new Date('2026-12-01T22:59:59Z'));
     const afterMidnight = amountPerformanceBusinessDate(new Date('2026-12-01T23:00:00Z'));
-    expect([beforeMidnight.getFullYear(), beforeMidnight.getMonth(), beforeMidnight.getDate()]).toEqual([2026, 10, 30]);
-    expect([afterMidnight.getFullYear(), afterMidnight.getMonth(), afterMidnight.getDate()]).toEqual([2026, 11, 1]);
-    expect(amountPerformanceBusinessDate(new Date('2027-01-01T00:05:00Z')).getFullYear()).toBe(2026);
+    expect([beforeMidnight.getFullYear(), beforeMidnight.getMonth(), beforeMidnight.getDate()]).toEqual([2026, 11, 1]);
+    expect([afterMidnight.getFullYear(), afterMidnight.getMonth(), afterMidnight.getDate()]).toEqual([2026, 11, 2]);
+    expect(amountPerformanceBusinessDate(new Date('2027-01-01T00:05:00Z')).getFullYear()).toBe(2027);
     expect(amountPerformanceBusinessDate(new Date('2026-12-01T23:05:00Z'), true).getDate()).toBe(2);
   });
 
-  it('excludes the unfinished day from both numerator and denominator in Naomie’s December regression', () => {
+  it('includes today’s workload and collections together, while excluding future days', () => {
     const summary = buildAmountPerformanceSummary({
-      records: [record('12-1-2026', 70000, 297500), record('12-2-2026', 50000, 607500)],
+      records: [record('12-1-2026', 70000, 297500), record('12-2-2026', 50000, 607500), record('12-3-2026', 999999, 999999)],
       month: 12, year: 2026, asOf: amountPerformanceBusinessDate(new Date('2026-12-02T07:00:00Z')),
     });
-    expect(summary.expectedFc).toBe(297500);
-    expect(summary.collectedFc).toBe(70000);
-    expect(summary.percent).toBeCloseTo(23.52941176);
-    expect(amountPerformancePeriodLabel(summary)).toContain('1 décembre 2026');
-    expect(summary.throughDayKey).toBe('12-1-2026');
+    expect(summary.expectedFc).toBe(905000);
+    expect(summary.collectedFc).toBe(120000);
+    expect(summary.percent).toBeCloseTo(120000 / 905000 * 100);
+    expect(amountPerformancePeriodLabel(summary)).toContain('2 décembre 2026');
+    expect(summary.throughDayKey).toBe('12-2-2026');
   });
 
-  it('shows unavailable on the first day without excluding the end of historical months', () => {
+  it('includes the first day immediately and caps historical months at their end', () => {
     const asOf = amountPerformanceBusinessDate(new Date('2026-12-01T12:00:00Z'));
     const summary = buildAmountPerformanceSummary({ records: [record('12-1-2026', 10, 100)], month: 12, year: 2026, asOf });
-    expect(summary.percent).toBeNull(); expect(summary.collectedFc).toBe(0); expect(summary.expectedFc).toBe(0);
-    expect(amountPerformancePeriodLabel(summary)).toContain('Aucune journée terminée');
+    expect(summary.percent).toBe(10); expect(summary.collectedFc).toBe(10); expect(summary.expectedFc).toBe(100);
+    expect(summary.throughDayKey).toBe('12-1-2026');
     const previous = buildAmountPerformanceSummary({ records: [record('11-30-2026', 50, 100)], month: 11, year: 2026, asOf });
     expect(previous.percent).toBe(50); expect(previous.throughDayKey).toBe('11-30-2026');
   });

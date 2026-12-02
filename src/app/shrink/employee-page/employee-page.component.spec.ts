@@ -1,10 +1,40 @@
-import { of } from 'rxjs';
+import { NEVER, of, Subject } from 'rxjs';
 import { resolveWeeklyPaymentTargetForDate } from 'src/app/utils/weekly-payment-target.util';
 import { computeWeeklyObjectiveAdjustment } from 'src/app/utils/weekly-objective-adjustment.util';
 
 import { EmployeePageComponent } from './employee-page.component';
 
 describe('EmployeePageComponent', () => {
+  it('updates the open employee page after a payment without waiting for midnight or a point write', async () => {
+    const component = createComponent({ isAdmninistrator: true, currentUser: { uid: 'site', dailyReimbursement: {} } });
+    jasmine.clock().mockDate(new Date('2026-12-02T07:00:00Z'));
+    component.employee = { uid: 'agent', role: 'Agent Marketing' };
+    component.employees = [component.employee, { uid: 'other', role: 'Agent Marketing' }];
+    component.givenMonth = 12; component.givenYear = 2026;
+    let paid = 70000;
+    const records = () => [{ dayKey: '12-2-2026', expected: 700000, total: paid, expectedPresent: true, totalPresent: true }];
+    component.monthlyDayTotals = Object.fromEntries(records().map((row) => [row.dayKey, row]));
+    (component as any).monthlyDayTotalsLoadedKey = '2026-12';
+    const changes = new Subject<void>();
+    (component as any).data.watchEmployeeMonthTotals = jasmine.createSpy('watch').and.returnValue(changes);
+    spyOn<any>(component, 'fetchEmployeeAmountRecordsForMonth').and.callFake(async () => records());
+    spyOn<any>(component, 'loadHistoricalAmountPerformance').and.resolveTo();
+    spyOn<any>(component, 'generateCollectionsTable');
+    spyOn<any>(component, 'updatePerformanceGraphics');
+    await component.setPerformanceMetricMode('amount');
+    expect(component.currentPerformancePercent).toBe(10);
+    paid = 140000;
+    changes.next();
+    // Await the day-total replacement before joining the automatically triggered calculation.
+    for (let index = 0; index < 12; index++) await Promise.resolve();
+    await (component as any).loadAmountPerformancePreview();
+    expect(component.currentPerformancePercent).toBe(20);
+    expect(component.amountPerformanceSummary?.expectedFc).toBe(700000);
+    expect((component as any).data.watchEmployeeMonthTotals).toHaveBeenCalledTimes(1);
+    await component.setPerformanceMetricMode('legacy');
+    expect(changes.observed).toBeFalse();
+  });
+
   it('rounds the displayed result upward without changing its raw ratio or ring', () => {
     const component = createComponent({ isAdmninistrator: true });
     component.performanceMetricMode = 'amount';
@@ -28,7 +58,7 @@ describe('EmployeePageComponent', () => {
     expect(component.hasCollectionWithoutTarget).toBeTrue();
     expect(component.amountPerformanceScopeLabel).toBe('Total du site');
   });
-  it('matches Naomie’s completed-day site totals and reuses an in-flight manager query', async () => {
+  it('matches Naomie’s live site totals and reuses an in-flight manager query', async () => {
     jasmine.clock().mockDate(new Date('2026-12-02T07:00:00Z'));
     const component = createComponent({ isAdmninistrator: true, currentUser: { uid: 'matadi', dailyReimbursement: { '12-1-2026': '70000', '12-2-2026': '50000' } } });
     component.employee = { uid: 'naomie', role: 'Manager' };
@@ -45,10 +75,10 @@ describe('EmployeePageComponent', () => {
     ]);
     spyOn<any>(component, 'loadHistoricalAmountPerformance').and.resolveTo();
     await Promise.all([component.setPerformanceMetricMode('amount'), component.setPerformanceMetricMode('amount')]);
-    expect(component.amountPerformanceSummary?.expectedFc).toBe(297500);
-    expect(component.amountPerformanceSummary?.collectedFc).toBe(70000);
-    expect(component.currentPerformancePercent).toBeCloseTo(23.52941176);
-    expect(component.amountPerformancePeriodLabel).toContain('1 décembre 2026');
+    expect(component.amountPerformanceSummary?.expectedFc).toBe(905000);
+    expect(component.amountPerformanceSummary?.collectedFc).toBe(120000);
+    expect(component.currentPerformancePercent).toBeCloseTo(120000 / 905000 * 100);
+    expect(component.amountPerformancePeriodLabel).toContain('2 décembre 2026');
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
@@ -290,7 +320,7 @@ describe('EmployeePageComponent', () => {
 
     return new EmployeePageComponent(
       {} as any,
-      {} as any,
+      { watchEmployeeMonthTotals: () => NEVER } as any,
       auth,
       time,
       compute,

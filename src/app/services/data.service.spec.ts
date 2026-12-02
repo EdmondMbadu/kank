@@ -127,6 +127,53 @@ describe('DataService', () => {
       await service.getEmployeeAmountRecordsForMonth('2026-07', ['a']);
       expect(get).toHaveBeenCalledTimes(1);
     });
+    it('shares one live monthly listener and refreshes all consumers without extra get calls', async () => {
+      let emit!: (snapshot: any) => void;
+      const stop = jasmine.createSpy('stop');
+      const listen = jasmine.createSpy('onSnapshot').and.callFake((next: any) => { emit = next; return stop; });
+      where.and.returnValue({ get, onSnapshot: listen });
+      const changes = jasmine.createSpy('changes');
+      const ranking = service.watchEmployeeMonthTotals('2026-07').subscribe(changes);
+      const employee = service.watchEmployeeMonthTotals('2026-07').subscribe();
+      const waiting = service.getEmployeeAmountRecordsForMonth('2026-07', ['a']);
+      expect(listen).toHaveBeenCalledTimes(1);
+      emit({ forEach: (callback: any) => docs.forEach(callback) });
+      expect((await waiting)[0].total).toBe(200);
+      docs[0] = stored('users/a/employees/e1/dayTotals/7-20-2026', { expected: 700, total: 300 });
+      emit({ forEach: (callback: any) => docs.forEach(callback) });
+      service.invalidateEmployeeMonthTotals('2026-07');
+      const updated = await service.getEmployeeAmountRecordsForMonth('2026-07', ['a']);
+      expect(updated[0].total).toBe(300);
+      expect(updated[0].expected).toBe(700);
+      expect(changes).toHaveBeenCalledTimes(2);
+      expect(get).not.toHaveBeenCalled();
+      ranking.unsubscribe();
+      expect(stop).not.toHaveBeenCalled();
+      employee.unsubscribe();
+      expect(stop).toHaveBeenCalledTimes(1);
+      await service.getEmployeeAmountRecordsForMonth('2026-07', ['a']);
+      expect(get).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not reuse an old account’s live snapshot and allows retry after a listener error', async () => {
+      const callbacks: { next: any; error: any }[] = [];
+      const stop = jasmine.createSpy('stop');
+      const listen = jasmine.createSpy('onSnapshot').and.callFake((next: any, error: any) => {
+        callbacks.push({ next, error }); return stop;
+      });
+      where.and.returnValue({ get, onSnapshot: listen });
+      const failure = jasmine.createSpy('failure');
+      const first = service.watchEmployeeMonthTotals('2026-07').subscribe({ error: failure });
+      callbacks[0].next({ forEach: (callback: any) => docs.forEach(callback) });
+      (service as any).auth.currentUser = { uid: 'another-account' };
+      await service.getEmployeeAmountRecordsForMonth('2026-07', ['a']);
+      expect(get).toHaveBeenCalledTimes(1);
+      callbacks[0].error(new Error('offline'));
+      expect(failure).toHaveBeenCalled(); expect(stop).toHaveBeenCalledTimes(1);
+      const retry = service.watchEmployeeMonthTotals('2026-07').subscribe();
+      expect(listen).toHaveBeenCalledTimes(2);
+      first.unsubscribe(); retry.unsubscribe();
+    });
     it('refreshes expired reads, isolates accounts, and invalidates edited months', async () => {
       let now = 1000;
       spyOn(Date, 'now').and.callFake(() => now);

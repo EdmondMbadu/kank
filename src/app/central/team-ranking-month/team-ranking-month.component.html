@@ -138,7 +138,7 @@
               ></span>
               <span class="text-gray-500">
                 {{
-                  isAmountPerformanceMode ? "journées terminées" : "performance habituelle"
+                  isAmountPerformanceMode ? "en direct" : "performance habituelle"
                 }}
               </span>
             </div>
@@ -1676,14 +1676,14 @@
             Classement Performance Du Mois —
             <span
               class="bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 bg-clip-text text-transparent"
-              >{{ isAmountPerformanceMode ? "Journées terminées" : "Pourcentage" }}</span
+              >{{ isAmountPerformanceMode ? "En direct" : "Pourcentage" }}</span
             >
           </h3>
         </div>
         <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
           {{
             showAmountPerformanceDiagnostics
-              ? "Collecté ÷ attendu pour chaque employé sur les journées terminées à Kinshasa"
+              ? "Collecté ÷ attendu pour chaque employé, journée en cours incluse à Kinshasa"
               : "Somme des paiements inscrits par employé"
           }}
         </p>
