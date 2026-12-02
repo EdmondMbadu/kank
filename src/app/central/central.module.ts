@@ -1,3 +1,4 @@
+import { PerformanceModeControlComponent } from '../components/performance-mode-control/performance-mode-control.component';
 import { CommonModule } from '@angular/common';
 import { NgModule } from '@angular/core';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
@@ -28,6 +29,7 @@ import { TrackingMonthCentralComponent } from './tracking-month-central/tracking
     RotationScheduleComponent,
   ],
   imports: [
+    PerformanceModeControlComponent,
     RankingDetailsComponent,
     CommonModule,
     FormsModule,

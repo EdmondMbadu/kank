@@ -1,6 +1,15 @@
 import { amountPlacementDays, habitualPlacementDays, PlacementParticipant, summarizePlacements } from './ranking-placement.util';
 
 describe('ranking placement history', () => {
+  it('credits a verified zero-target collection at 100% and keeps unknown targets incomplete', () => {
+    const row = { dayKey: '12-1-2026', expected: 0, total: 14000, expectedPresent: true, totalPresent: true };
+    const verified = amountPlacementDays([row], 12, 2026);
+    expect(verified.get('12-1-2026')).toEqual({ score: 100, complete: true });
+    const unknown = amountPlacementDays([{ ...row, expectedPresent: false }], 12, 2026);
+    expect(unknown.get('12-1-2026')).toEqual({ score: null, complete: false });
+    const results = summarizePlacements([{ key: 'ruth', days: verified }], ['12-1-2026'], '12-2-2026');
+    expect(results.get('ruth')?.ranks).toEqual([{ rank: 1, days: 1 }]);
+  });
   const day = '7-20-2026';
   const person = (key: string, score: number | null, count = 0): PlacementParticipant => ({
     key, days: new Map([[day, { score, count, complete: true }]]),

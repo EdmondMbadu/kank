@@ -26,6 +26,29 @@ export interface AmountPerformanceSummary {
   status: AmountPerformanceDataStatus;
 }
 
+/** A calendar date for calculations, independent of the browser's timezone.
+ * Monthly performance excludes the unfinished Kinshasa day by default. */
+export function amountPerformanceBusinessDate(now = new Date(), includeToday = false): Date {
+  const calendar = new Date(now.getTime() + 3600000 - (includeToday ? 0 : 86400000));
+  return new Date(calendar.getUTCFullYear(), calendar.getUTCMonth(), calendar.getUTCDate());
+}
+
+export function amountPerformancePeriodLabel(summary: AmountPerformanceSummary | null): string {
+  const date = summary?.throughDate;
+  return date ? `Du 1er au ${new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }).format(date)} · Journées terminées (Kinshasa)`
+    : 'Aucune journée terminée dans ce mois (Kinshasa)';
+}
+
+/** Round the final label only. Ratios, ordering and graph geometry keep precision. */
+export function performancePercentForDisplay(percent: number | null): number | null {
+  return percent !== null && Number.isFinite(percent) ? Math.ceil(percent) : null;
+}
+
+/** A real collection with no scheduled target is distinct from missing activity. */
+export function hasCollectionWithoutTarget(summary: AmountPerformanceSummary | null): boolean {
+  return !!summary && summary.collectedFc > 0 && summary.expectedFc === 0;
+}
+
 function finiteNonNegative(value: unknown): number {
   const numeric = Number(value);
   return Number.isFinite(numeric) ? Math.max(0, numeric) : 0;
@@ -148,13 +171,16 @@ export function buildAmountPerformanceSummary(options: {
     options.reconciliationDifferenceFc
   );
 
-  const percent =
-    expectedFc > 0 ? (collectedFc / expectedFc) * 100 : null;
+  // The published business rule credits a real collection against a captured
+  // zero workload at 100%. An absent/unknown target is not a captured zero.
+  const verifiedZeroTarget = expectedDays.size > 0 && missingExpectedOnPaidRecordCount === 0;
+  const percent = expectedFc > 0 ? (collectedFc / expectedFc) * 100
+    : collectedFc > 0 && verifiedZeroTarget ? 100 : null;
   const visualPercent =
     percent === null ? 0 : Math.max(0, Math.min(100, percent));
 
   let status: AmountPerformanceDataStatus = 'ready';
-  if (!cutoff || expectedFc <= 0) {
+  if (!cutoff || percent === null) {
     status = 'unavailable';
   } else if (
     missingExpectedOnPaidRecordCount > 0 ||

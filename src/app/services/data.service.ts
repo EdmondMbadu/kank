@@ -56,6 +56,7 @@ import { employeeWithPayrollLedger, hasPayrollLedgerFields, payrollLedgerWrite, 
 import { uploadAuditAudioBytes } from '../utils/audit-audio-upload.util';
 import type { UploadMetadata } from 'firebase/storage';
 import firebase from 'firebase/compat/app'; // ① NEW
+import { AmountPerformanceDayRecord } from '../utils/amount-performance.util';
 import 'firebase/compat/firestore'; // ②
 
 import 'firebase/compat/firestore';
@@ -126,10 +127,85 @@ export interface EmployeePaymentHistoryDay extends EmployeeCashPaymentDayTotal {
   employeeUid: string;
 }
 
+export interface EmployeeAmountHistoryDay extends AmountPerformanceDayRecord {
+  ownerUid: string;
+  employeeUid: string;
+}
+
+interface EmployeeTotalsSnapshot {
+  forEach(callback: (document: { ref: { path: string }; data(): Record<string, any> }) => void): void;
+}
+
 @Injectable({
   providedIn: 'root',
 })
 export class DataService {
+  private monthDayTotalReads?: Map<string, { expires: number; pending: boolean; read: Promise<EmployeeTotalsSnapshot> }>;
+  private trimMonthDayTotalReads(): void {
+    const cache = this.monthDayTotalReads;
+    if (!cache) return;
+    while (cache.size > 16) {
+      const oldest = [...cache].find(([, value]) => !value.pending);
+      if (!oldest) break; // Never evict an in-flight read that another view can join.
+      cache.delete(oldest[0]);
+    }
+  }
+
+  /** Share a bounded, short-lived server read across rankings and charts.
+   * Include the account in the key so changing sessions cannot reuse its data. */
+  private readMonthDayTotals(monthKey: string): Promise<EmployeeTotalsSnapshot> {
+    const cache = this.monthDayTotalReads ||= new Map();
+    const key = `${this.auth?.currentUser?.uid || ''}|${monthKey}`;
+    const cached = cache.get(key);
+    if (cached && (cached.pending || cached.expires > Date.now())) return cached.read;
+    const entry = { expires: 0, pending: true, read: null! as Promise<EmployeeTotalsSnapshot> };
+    entry.read = this.afs.firestore.collectionGroup('dayTotals').where('monthKey', '==', monthKey)
+      .get({ source: 'server' }).then((snapshot) => {
+        entry.pending = false;
+        entry.expires = Date.now() + 60000;
+        this.trimMonthDayTotalReads();
+        return snapshot;
+      }).catch((error) => {
+        if (cache.get(key) === entry) cache.delete(key);
+        throw error;
+      });
+    cache.set(key, entry);
+    this.trimMonthDayTotalReads();
+    return entry.read;
+  }
+
+  invalidateEmployeeMonthTotals(monthKey: string): void {
+    this.monthDayTotalReads?.delete(`${this.auth?.currentUser?.uid || ''}|${monthKey}`);
+  }
+
+  async getEmployeeAmountRecordsForMonth(monthKey: string, ownerUids: readonly string[]): Promise<EmployeeAmountHistoryDay[]> {
+    const owners = new Set(ownerUids.filter(Boolean));
+    if (!owners.size || !/^(?:19|20|21)\d{2}-(?:0[1-9]|1[0-2])$/.test(monthKey)) return [];
+    const snapshot = await this.readMonthDayTotals(monthKey);
+    const rows = new Map<string, EmployeeAmountHistoryDay>();
+    snapshot.forEach((doc) => {
+      const parts = doc.ref.path.split('/');
+      if (parts.length !== 6 || parts[0] !== 'users' || parts[2] !== 'employees' ||
+          parts[4] !== 'dayTotals' || !owners.has(parts[1])) return;
+      const match = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(parts[5]);
+      if (!match) return;
+      const [m, d, y] = match.slice(1).map(Number), date = new Date(Date.UTC(y, m - 1, d));
+      if (date.getUTCFullYear() !== y || date.getUTCMonth() + 1 !== m || date.getUTCDate() !== d ||
+          `${y}-${String(m).padStart(2, '0')}` !== monthKey) return;
+      const data = doc.data(), dayKey = `${m}-${d}-${y}`;
+      const row = { ownerUid: parts[1], employeeUid: parts[3], dayKey,
+        expected: Number(data['expected'] ?? 0), total: Number(data['total'] ?? data['collected'] ?? data['paid'] ?? 0),
+        expectedPresent: Object.prototype.hasOwnProperty.call(data, 'expected'),
+        totalPresent: ['total', 'collected', 'paid'].some((field) => Object.prototype.hasOwnProperty.call(data, field)) };
+      if (!Number.isFinite(row.total) || !Number.isFinite(row.expected) || row.expected < 0) {
+        this.invalidateEmployeeMonthTotals(monthKey);
+        throw new Error('Invalid employee amount history totals');
+      }
+      const key = `${row.ownerUid}|${row.employeeUid}|${dayKey}`;
+      if (!rows.has(key) || parts[5] === dayKey) rows.set(key, row);
+    });
+    return [...rows.values()];
+  }
   constructor(
     private afs: AngularFirestore,
     private storage: AngularFireStorage,
@@ -555,9 +631,11 @@ export class DataService {
 
     // 2) After the transaction succeeds, call your existing helper
     //    (we pass `dayKey` as the `date` argument).
-    return txPromise.then(() =>
-      this.updateUserInfoForClientPayment(client, savings, dayKey, payment)
-    );
+    return txPromise.then(() => {
+      const [month, , year] = dayKey.split('-').map(Number);
+      this.invalidateEmployeeMonthTotals(`${year}-${String(month).padStart(2, '0')}`);
+      return this.updateUserInfoForClientPayment(client, savings, dayKey, payment);
+    });
   }
 
   clientDeposit(client: Client, savings: string, date: string) {
@@ -1002,8 +1080,7 @@ export class DataService {
   ): Promise<EmployeePaymentHistoryDay[]> {
     const owners = new Set(allowedOwnerUids.filter(Boolean));
     if (!owners.size || !/^(?:19|20|21)\d{2}-(?:0[1-9]|1[0-2])$/.test(monthKey)) return [];
-    const snapshot = await this.afs.firestore.collectionGroup('dayTotals')
-      .where('monthKey', '==', monthKey).get({ source: 'server' });
+    const snapshot = await this.readMonthDayTotals(monthKey);
     const rows = new Map<string, EmployeePaymentHistoryDay>();
     snapshot.forEach((doc) => {
       const parts = doc.ref.path.split('/');
@@ -1020,6 +1097,7 @@ export class DataService {
       const total = Number(data['total'] ?? data['collected'] ?? data['paid'] ?? 0);
       const count = Number(data['count'] ?? 0);
       if (!Number.isFinite(total) || !Number.isFinite(count) || count < 0) {
+        this.invalidateEmployeeMonthTotals(monthKey);
         throw new Error('Invalid employee payment history totals');
       }
       const key = `${parts[1]}|${parts[3]}|${dayKey}`;

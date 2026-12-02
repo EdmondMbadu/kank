@@ -1,5 +1,6 @@
 import type { Employee } from 'src/app/models/employee';
 import { logicalPointPerformanceDays, pointDayTime, summarizePointDays } from 'src/app/utils/point-performance.util';
+import { AmountPerformanceDayRecord, buildAmountPerformanceSummary } from 'src/app/utils/amount-performance.util';
 
 export interface PresencePerformanceSource {
   month: number;
@@ -8,11 +9,15 @@ export interface PresencePerformanceSource {
   periodLabel: string;
   exceptionsReady: boolean;
   performanceReady: boolean;
+  amountMode?: boolean;
   excludedDates: readonly string[];
   employees: readonly {
     id: string; name: string; role: string; location: string; records: readonly Employee[];
     teamKey?: string;
     teamRecordGroups?: readonly (readonly Employee[])[];
+    amountRecords?: readonly AmountPerformanceDayRecord[];
+    collectedAmounts?: Record<string, string>;
+    amountSiteScope?: boolean;
   }[];
   isEmployed: (employee: Employee, day: string) => boolean;
   normalizeStatus: (raw: unknown) => string;
@@ -26,6 +31,7 @@ export interface PresencePerformanceRow {
   individual: boolean;
   performanceDays: number; performanceComplete: boolean;
   missingPerformanceRecords: number; teamKey: string;
+  zeroTargetCollection: boolean;
 }
 
 /** One pass over attendance per person, bounded performance work to one month.
@@ -61,8 +67,8 @@ export function buildPresencePerformanceRows(source: PresencePerformanceSource):
     }
     const row: PresencePerformanceRow = { ...entry, days: 0, expected: 0, present: 0, late: 0,
       absent: 0, leave: 0, missing: 0, other: 0, attendance: null, performance: null, complete: false,
-      individual: !entry.role.trim().toLowerCase().includes('manager'), performanceDays: 0, performanceComplete: false,
-      missingPerformanceRecords: 0, teamKey: entry.teamKey || entry.location };
+      individual: source.amountMode && entry.amountSiteScope !== undefined ? !entry.amountSiteScope : !entry.role.trim().toLowerCase().includes('manager'), performanceDays: 0, performanceComplete: false,
+      missingPerformanceRecords: 0, teamKey: entry.teamKey || entry.location, zeroTargetCollection: false };
     const workingDates = new Set<string>();
     for (const key of dates) {
       if (!entry.records.some((record) => source.isEmployed(record, key))) continue;
@@ -78,7 +84,20 @@ export function buildPresencePerformanceRows(source: PresencePerformanceSource):
       else row.other++;
     }
     row.attendance = row.expected > 0 ? (row.present + row.late) * 100 / row.expected : null;
-    if (source.performanceReady && workingDates.size) {
+    if (source.performanceReady && workingDates.size && source.amountMode) {
+      const records = (entry.amountRecords || []).filter((record) => workingDates.has(record.dayKey));
+      const collected = entry.collectedAmounts === undefined ? undefined : Object.entries(entry.collectedAmounts)
+        .filter(([key]) => workingDates.has(key.split('-').slice(0, 3).join('-')))
+        .reduce((sum, [, value]) => sum + Math.max(0, Number(value) || 0), 0);
+      const date = new Date(cutoff);
+      const summary = buildAmountPerformanceSummary({ records, month: source.month, year: source.year,
+        asOf: new Date(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()), collectedOverrideFc: collected });
+      row.performance = summary.percent;
+      row.zeroTargetCollection = summary.expectedFc === 0 && summary.percent === 100;
+      row.performanceDays = workingDates.size;
+      row.missingPerformanceRecords = summary.missingExpectedOnPaidRecordCount;
+      row.performanceComplete = summary.status === 'ready';
+    } else if (source.performanceReady && workingDates.size) {
       const through = new Date(Math.min(Date.UTC(source.year, source.month, 0), cutoff));
       const throughDay = `${through.getUTCMonth() + 1}-${through.getUTCDate()}-${through.getUTCFullYear()}`;
       const groups = row.individual ? [entry.records] : entry.teamRecordGroups || [];

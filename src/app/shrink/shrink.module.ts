@@ -1,3 +1,4 @@
+import { PerformanceModeControlComponent } from '../components/performance-mode-control/performance-mode-control.component';
 import { NgModule } from '@angular/core';
 import { CommonModule } from '@angular/common';
 
@@ -14,6 +15,7 @@ import { TeamPageComponent } from '../components/team-page/team-page.component';
 @NgModule({
   declarations: [ShrinkComponent, EmployeePageComponent],
   imports: [
+    PerformanceModeControlComponent,
     CommonModule,
     EmployeePaymentDialogComponent,
     SharedModule,

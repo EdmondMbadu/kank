@@ -8,7 +8,7 @@ describe('PresencePerformanceComponent chart scale', () => {
       id: String(index), name: `Employee ${index}`, role: 'Agent', location: 'Site A',
       days: 20, expected: 20, present: 20, late: 0, absent: 0, leave: 0, missing: 0, other: 0,
       attendance: 100, performance, individual: true, complete: true,
-      performanceDays: 20, performanceComplete: true, missingPerformanceRecords: 0, teamKey: 'site-a',
+      performanceDays: 20, performanceComplete: true, missingPerformanceRecords: 0, teamKey: 'site-a', zeroTargetCollection: false,
     }));
     component.applyFilters();
     return component;

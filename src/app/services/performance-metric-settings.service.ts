@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core';
 import { AngularFirestore } from '@angular/fire/compat/firestore';
-import { catchError, distinctUntilChanged, map, Observable, of, shareReplay } from 'rxjs';
+import { BehaviorSubject, catchError, combineLatest, distinctUntilChanged, map, Observable, of, shareReplay } from 'rxjs';
 
 export type PerformanceMetricMode = 'legacy' | 'amount';
 
@@ -19,6 +19,8 @@ export function normalizePerformanceMetricMode(
 @Injectable({ providedIn: 'root' })
 export class PerformanceMetricSettingsService {
   private readonly settingsPath = 'performanceMetricSettings/default';
+  // A preview belongs to this app session; it is never written to Firestore.
+  private readonly previewMode = new BehaviorSubject<PerformanceMetricMode | null>(null);
 
   readonly employeeMode$: Observable<PerformanceMetricMode> = this.afs
     .doc<PerformanceMetricSettingsDocument>(this.settingsPath)
@@ -35,14 +37,23 @@ export class PerformanceMetricSettingsService {
       shareReplay({ bufferSize: 1, refCount: true })
     );
 
+  readonly viewState$ = combineLatest([this.employeeMode$, this.previewMode]).pipe(
+    map(([publishedMode, previewMode]) => ({ publishedMode, previewMode })),
+    shareReplay({ bufferSize: 1, refCount: true })
+  );
+
+  setAdminPreviewMode(mode: PerformanceMetricMode | null): void {
+    this.previewMode.next(mode === null ? null : normalizePerformanceMetricMode(mode));
+  }
+
   constructor(private afs: AngularFirestore) {}
 
-  updateEmployeeMode(
+  async updateEmployeeMode(
     employeeMode: PerformanceMetricMode,
     updatedByUid?: string
   ): Promise<void> {
     const normalizedMode = normalizePerformanceMetricMode(employeeMode);
-    return this.afs.doc(this.settingsPath).set(
+    await this.afs.doc(this.settingsPath).set(
       {
         employeeMode: normalizedMode,
         updatedAtMs: Date.now(),
@@ -50,5 +61,6 @@ export class PerformanceMetricSettingsService {
       },
       { merge: true }
     );
+    this.setAdminPreviewMode(null);
   }
 }

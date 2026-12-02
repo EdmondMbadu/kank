@@ -5,6 +5,101 @@ import { computeWeeklyObjectiveAdjustment } from 'src/app/utils/weekly-objective
 import { EmployeePageComponent } from './employee-page.component';
 
 describe('EmployeePageComponent', () => {
+  it('rounds the displayed result upward without changing its raw ratio or ring', () => {
+    const component = createComponent({ isAdmninistrator: true });
+    component.performanceMetricMode = 'amount';
+    component.amountPerformanceSummary = { percent: 1.2, visualPercent: 1.2 } as any;
+    expect(component.currentPerformanceDisplayPercent).toBe(2);
+    expect(component.currentPerformancePercent).toBe(1.2);
+    expect(component.currentPerformanceVisualPercent).toBe(1.2);
+  });
+
+  it('shows Ruth’s zero-target collection as 100% on the employee page', async () => {
+    const component = createComponent({ isAdmninistrator: true, currentUser: { uid: 'masangambila', dailyReimbursement: { '12-1-2026': '14000' } } });
+    jasmine.clock().mockDate(new Date('2026-12-02T07:00:00Z'));
+    component.employee = { uid: 'ruth', role: 'Manager' };
+    component.employees = [component.employee]; component.givenMonth = 12; component.givenYear = 2026;
+    component.monthlyDayTotals = { '12-1-2026': { dayKey: '12-1-2026', expected: 0, total: 14000, expectedPresent: true, totalPresent: true } };
+    (component as any).monthlyDayTotalsLoadedKey = '2026-12';
+    spyOn<any>(component, 'loadHistoricalAmountPerformance').and.resolveTo();
+    await component.setPerformanceMetricMode('amount');
+    expect(component.currentPerformancePercent).toBe(100);
+    expect(component.currentPerformanceDisplayPercent).toBe(100);
+    expect(component.hasCollectionWithoutTarget).toBeTrue();
+    expect(component.amountPerformanceScopeLabel).toBe('Total du site');
+  });
+  it('matches Naomie’s completed-day site totals and reuses an in-flight manager query', async () => {
+    jasmine.clock().mockDate(new Date('2026-12-02T07:00:00Z'));
+    const component = createComponent({ isAdmninistrator: true, currentUser: { uid: 'matadi', dailyReimbursement: { '12-1-2026': '70000', '12-2-2026': '50000' } } });
+    component.employee = { uid: 'naomie', role: 'Manager' };
+    component.employees = [component.employee, { uid: 'elise', role: 'Agent Marketing' }];
+    component.givenMonth = 12; component.givenYear = 2026;
+    component.monthlyDayTotals = Object.fromEntries([
+      { dayKey: '12-1-2026', expected: 175000, total: 70000, expectedPresent: true, totalPresent: true },
+      { dayKey: '12-2-2026', expected: 147500, total: 50000, expectedPresent: true, totalPresent: true },
+    ].map((record) => [record.dayKey, record]));
+    (component as any).monthlyDayTotalsLoadedKey = '2026-12';
+    const fetch = spyOn<any>(component, 'fetchEmployeeAmountRecordsForMonth').and.resolveTo([
+      { dayKey: '12-1-2026', expected: 122500, total: 0, expectedPresent: true, totalPresent: true },
+      { dayKey: '12-2-2026', expected: 460000, total: 0, expectedPresent: true, totalPresent: true },
+    ]);
+    spyOn<any>(component, 'loadHistoricalAmountPerformance').and.resolveTo();
+    await Promise.all([component.setPerformanceMetricMode('amount'), component.setPerformanceMetricMode('amount')]);
+    expect(component.amountPerformanceSummary?.expectedFc).toBe(297500);
+    expect(component.amountPerformanceSummary?.collectedFc).toBe(70000);
+    expect(component.currentPerformancePercent).toBeCloseTo(23.52941176);
+    expect(component.amountPerformancePeriodLabel).toContain('1 décembre 2026');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads only the visible three history months by default', async () => {
+    const component = createComponent({ isAdmninistrator: true });
+    const fetch = spyOn<any>(component, 'fetchEmployeeAmountRecordsForMonth').and.resolveTo([]);
+    await (component as any).fetchEmployeeAmountHistory('site', 'employee');
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch.calls.allArgs().map((args) => args[2])).toEqual([3, 2, 1]);
+  });
+
+  it('does not let a slow failed employee request clear a newer employee result', async () => {
+    const component = createComponent({ isAdmninistrator: true, currentUser: { uid: 'site', dailyReimbursement: { '3-27-2026': '50' } } });
+    component.givenMonth = 3; component.givenYear = 2026;
+    component.performanceMetricMode = 'amount';
+    component.employee = { uid: 'old', role: 'Manager' };
+    component.employees = [component.employee, { uid: 'colleague' }];
+    component.monthlyDayTotals = { '3-27-2026': { dayKey: '3-27-2026', expected: 100, total: 50, expectedPresent: true, totalPresent: true } };
+    (component as any).monthlyDayTotalsLoadedKey = '2026-03';
+    let fail!: (error: Error) => void;
+    const old = new Promise<any[]>((_, reject) => fail = reject);
+    spyOn<any>(component, 'fetchEmployeeAmountRecordsForMonth').and.returnValues(old, Promise.resolve([]));
+    const pending = (component as any).loadAmountPerformancePreview();
+    component.employee = { uid: 'new', role: 'Manager' };
+    component.employees = [component.employee, { uid: 'colleague' }];
+    await (component as any).loadAmountPerformancePreview();
+    fail(new Error('old request failed')); await pending;
+    expect(component.amountPerformanceSummary?.percent).toBe(50);
+    expect(component.amountPerformanceError).toBe('');
+    expect(component.amountPerformanceLoading).toBeFalse();
+  });
+  it('follows global changes for admins while retaining an explicit private preview', () => {
+    const component = createComponent({ isAdmninistrator: true });
+    spyOn(component, 'updatePerformanceGraphics');
+    (component as any).applyPerformanceMode('amount', null);
+    expect(component.isAmountPerformanceMode).toBeTrue();
+    (component as any).applyPerformanceMode('amount', 'legacy');
+    expect(component.isAmountPerformanceMode).toBeFalse();
+    (component as any).applyPerformanceMode('legacy', null);
+    expect(component.isAmountPerformanceMode).toBeFalse();
+  });
+
+  it('ignores private previews in ordinary user and employee views', () => {
+    const component = createComponent({ isAdmninistrator: false });
+    spyOn(component, 'updatePerformanceGraphics');
+    (component as any).applyPerformanceMode('amount', 'legacy');
+    expect(component.isAmountPerformanceMode).toBeTrue();
+    (component as any).applyPerformanceMode('legacy', 'amount');
+    expect(component.isAmountPerformanceMode).toBeFalse();
+  });
+
   it('employee and manager metrics include captured no-payment days without a submission', () => {
     jasmine.clock().mockDate(new Date('2026-09-16T10:00:00Z'));
     const component = createComponent({currentUser: {uid: 'site', pointExpectationSince: '9-15-2026'}});
@@ -187,6 +282,7 @@ describe('EmployeePageComponent', () => {
     } as any;
     const performanceMetricSettings = {
       employeeMode$: of('legacy'),
+      viewState$: of({ publishedMode: 'legacy', previewMode: null }),
       updateEmployeeMode: jasmine
         .createSpy('updateEmployeeMode')
         .and.resolveTo(),
@@ -277,7 +373,7 @@ describe('EmployeePageComponent', () => {
     expect(component.currentPerformanceVisualPercent).toBe(64.5);
   });
 
-  it('keeps verifier performance habitual when amount mode is selected', async () => {
+  it('applies amount performance to every role when selected', async () => {
     const component = createComponent({ isAdmninistrator: true });
     component.employee = {
       uid: 'verifier-1',
@@ -300,21 +396,21 @@ describe('EmployeePageComponent', () => {
     await component.setPerformanceMetricMode('amount');
 
     expect(component.performanceMetricMode).toBe('amount');
-    expect(component.isAmountPerformanceMode).toBeFalse();
-    expect(component.currentPerformancePercent).toBe(46);
-    expect(component.currentPerformanceVisualPercent).toBe(46);
-    expect(loadSpy).not.toHaveBeenCalled();
-    expect(historySpy).not.toHaveBeenCalled();
+    expect(component.isAmountPerformanceMode).toBeTrue();
+    expect(component.currentPerformancePercent).toBe(91);
+    expect(component.currentPerformanceVisualPercent).toBe(91);
+    expect(loadSpy).toHaveBeenCalled();
+    expect(historySpy).toHaveBeenCalled();
   });
 
-  it('falls back to the habitual employee percentage when amount data is unavailable', () => {
+  it('shows unavailable instead of a different formula when global amount data is missing', () => {
     const component = createComponent({ isAdmninistrator: false });
     component.publishedEmployeePerformanceMode = 'amount';
     component.performancePercentageMonth = '40';
     component.amountPerformanceSummary = null;
 
-    expect(component.currentPerformancePercent).toBe(40);
-    expect(component.currentPerformanceVisualPercent).toBe(40);
+    expect(component.currentPerformancePercent).toBeNull();
+    expect(component.currentPerformanceVisualPercent).toBe(0);
   });
 
   it('computes an individual amount preview from the already loaded month data', async () => {
@@ -612,7 +708,7 @@ describe('EmployeePageComponent', () => {
     expect(unavailable.summary.percent).toBeNull();
   });
 
-  it('builds a mixed histogram with amount bars and legacy fallback bars', () => {
+  it('keeps historical bars on the selected amount formula', () => {
     const component = createComponent({ isAdmninistrator: true });
     component.employee = {
       uid: 'employee-1',
@@ -673,7 +769,7 @@ describe('EmployeePageComponent', () => {
     component.updatePerformanceGraphics(3);
 
     expect(component.recentPerformanceDates).toEqual([
-      '2-2026',
+      '1-2026',
       '3-2026',
       '4-2026',
     ]);
@@ -683,14 +779,14 @@ describe('EmployeePageComponent', () => {
     const fallbackTrace = component.graphPerformance.data.find(
       (trace) => trace.name === 'Performance habituelle (repli)'
     );
-    expect(amountTrace?.y).toEqual([null, 80, 90]);
-    expect(fallbackTrace?.y).toEqual([20, null, null]);
+    expect(amountTrace?.y).toEqual([60, 80, 90]);
+    expect(fallbackTrace).toBeUndefined();
     expect(amountTrace?.hovertemplate).toBe(
       '<b>%{y:.1f}%</b><extra></extra>'
     );
     expect(amountTrace?.text).toBeUndefined();
     expect(component.historicalAmountMonthCount).toBe(3);
-    expect(component.historicalLegacyFallbackMonthCount).toBe(1);
+    expect(component.historicalLegacyFallbackMonthCount).toBe(0);
   });
 
   it('changes employee histogram values without exposing source diagnostics', () => {
@@ -722,9 +818,9 @@ describe('EmployeePageComponent', () => {
 
     component.updatePerformanceGraphics(0);
 
-    expect(component.recentPerformanceNumbers).toEqual([75, 30]);
+    expect(component.recentPerformanceNumbers).toEqual([75]);
     expect(component.graphPerformance.data.length).toBe(1);
-    expect(component.graphPerformance.data[0].name).toBeUndefined();
+    expect(component.graphPerformance.data[0].name).toBe('Performance actuelle');
     expect(component.graphPerformance.data[0].text).toBeUndefined();
     expect(component.graphPerformance.layout.showlegend).toBeFalse();
   });

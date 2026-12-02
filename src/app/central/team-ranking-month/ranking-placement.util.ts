@@ -147,7 +147,7 @@ export function amountPlacementDays(
     });
   }
   return new Map([...byDay].map(([key, row]) => [key, {
-    score: row.expected > 0 ? row.total / row.expected * 100 : null,
-    complete: row.complete && Number.isFinite(row.total) && (row.expected > 0 || row.total === 0),
+    score: row.expected > 0 ? row.total / row.expected * 100 : row.total > 0 && row.complete ? 100 : null,
+    complete: row.complete && Number.isFinite(row.total),
   }]));
 }

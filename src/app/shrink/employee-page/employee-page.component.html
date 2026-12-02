@@ -148,14 +148,14 @@
                           <strong class="ml-1" [ngStyle]="{ color: perfColor }">
                             <ng-container *ngIf="!amountPerformanceLoading; else headerPerformanceLoading">
                               <ng-container *ngIf="currentPerformancePercent !== null; else headerPerformanceUnavailable">
-                                {{ currentPerformancePercent | number : "1.0-1" }}%
+                                {{ currentPerformanceDisplayPercent | number : "1.0-0" }}%
                               </ng-container>
                             </ng-container>
                           </strong>
                         </span>
 
                         <ng-template #headerPerformanceLoading>…</ng-template>
-                        <ng-template #headerPerformanceUnavailable>—</ng-template>
+                        <ng-template #headerPerformanceUnavailable>{{ hasCollectionWithoutTarget ? 'Paiement reçu' : '—' }}</ng-template>
                       </div>
                     </div>
 
@@ -456,21 +456,7 @@
                 <div
                   class="rounded-2xl border border-slate-200 bg-gradient-to-br from-white to-slate-50 p-6 shadow-sm backdrop-blur-md dark:border-slate-700 dark:from-slate-900 dark:to-slate-900/80"
                 >
-                  <div *ngIf="isAdminUi" class="mb-4 flex justify-center">
-                    <button
-                      type="button"
-                      class="inline-flex items-center rounded-full border px-3 py-1.5 text-xs font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-                      [ngClass]="
-                        isAmountPerformanceMode
-                          ? 'border-indigo-300 bg-indigo-600 text-white shadow-sm'
-                          : 'border-slate-300 bg-white text-slate-600 hover:border-indigo-300 hover:text-indigo-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200'
-                      "
-                      [attr.aria-pressed]="isAmountPerformanceMode"
-                      (click)="setPerformanceMetricMode(isAmountPerformanceMode ? 'legacy' : 'amount')"
-                    >
-                      {{ isAmountPerformanceMode ? "Performance habituelle" : "Performance actuelle" }}
-                    </button>
-                  </div>
+                  <app-performance-mode-control [enabled]="isAdminUi"></app-performance-mode-control>
 
                   <p *ngIf="!isAmountPerformanceMode && habitualPerformanceIncomplete" class="mb-3 text-center text-xs text-amber-700" role="status">
                     Performance non vérifiée : certaines attentes du mois ne sont pas encore disponibles.
@@ -570,7 +556,7 @@
                         >
                           <ng-container *ngIf="!amountPerformanceLoading; else ringPerformanceLoading">
                             <ng-container *ngIf="currentPerformancePercent !== null; else ringPerformanceUnavailable">
-                              {{ currentPerformancePercent | number : "1.0-1" }}%
+                              {{ currentPerformanceDisplayPercent | number : "1.0-0" }}%
                             </ng-container>
                           </ng-container>
                         </div>
@@ -591,13 +577,15 @@
                           [ngStyle]="{ background: colorForPerf(avgPerf) }"
                         ></span>
                         <span class="text-slate-500 dark:text-slate-400">
-                          {{ isAdminUi && isAmountPerformanceMode ? "Performance actuelle" : "Performance mensuelle" }}
+                          {{ isAmountPerformanceMode ? "Performance actuelle" : "Performance habituelle" }}
                         </span>
                       </div>
                     </div>
 
+                  <p *ngIf="hasCollectionWithoutTarget && !amountPerformanceLoading" class="mt-7 text-center text-sm font-medium text-emerald-800" role="status">{{ currentPerformancePercent === 100 ? 'Objectif nul : encaissement comptabilisé à 100 %.' : 'Paiement comptabilisé. Objectif à vérifier ; pourcentage indisponible.' }}</p>
+                  <p *ngIf="isAmountPerformanceMode && !amountPerformanceLoading" class="mt-7 text-center text-xs text-slate-500" role="status">{{ amountPerformancePeriodLabel }}</p>
                   <ng-template #ringPerformanceLoading>…</ng-template>
-                  <ng-template #ringPerformanceUnavailable>—</ng-template>
+                  <ng-template #ringPerformanceUnavailable><span class="text-base">{{ hasCollectionWithoutTarget ? 'Paiement reçu' : '—' }}</span></ng-template>
 
                   <div
                     *ngIf="isAdminUi && isAmountPerformanceMode"
@@ -613,9 +601,7 @@
                           <div class="text-sm font-semibold text-slate-900 dark:text-slate-100">
                             {{ amountPerformanceScopeLabel }}
                           </div>
-                          <div class="text-xs text-slate-500 dark:text-slate-400">
-                            Du 1er au {{ amountPerformanceThroughLabel }}
-                          </div>
+
                         </div>
                         <span
                           class="rounded-full px-2.5 py-1 text-[11px] font-semibold"
@@ -631,7 +617,7 @@
 
                       <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         <div class="rounded-xl bg-white/90 p-3 ring-1 ring-emerald-100 dark:bg-slate-900/70 dark:ring-emerald-900/40">
-                          <div class="text-[11px] uppercase tracking-wide text-slate-500">Collecté à ce jour</div>
+                          <div class="text-[11px] uppercase tracking-wide text-slate-500">Collecté sur la période</div>
                           <div class="mt-1 text-lg font-bold text-emerald-700 dark:text-emerald-300">
                             {{ amountSummary.collectedFc | number : "1.0-0" }} FC
                           </div>
@@ -640,7 +626,7 @@
                           </div>
                         </div>
                         <div class="rounded-xl bg-white/90 p-3 ring-1 ring-indigo-100 dark:bg-slate-900/70 dark:ring-indigo-900/40">
-                          <div class="text-[11px] uppercase tracking-wide text-slate-500">Attendu à ce jour</div>
+                          <div class="text-[11px] uppercase tracking-wide text-slate-500">Attendu sur la période</div>
                           <div class="mt-1 text-lg font-bold text-indigo-700 dark:text-indigo-300">
                             {{ amountSummary.expectedFc | number : "1.0-0" }} FC
                           </div>
@@ -3378,7 +3364,7 @@
                       <h3
                         class="text-lg sm:text-xl font-semibold tracking-tight"
                       >
-                        Performance Paiements
+                        Suivi des paiements
                       </h3>
                       <p class="text-xs sm:text-sm opacity-90 text-center">
                         {{ time.monthFrenchNames[givenMonth - 1] }}
@@ -3391,7 +3377,7 @@
                   <div class="inline-flex flex-wrap items-center gap-2">
                     <span
                       class="rounded-full bg-white/15 text-white px-3 py-1 text-xs ring-1 ring-white/30"
-                      >Mois : {{ performancePercentageMonth || 0 }}%</span
+                      >Mois : {{ collectionsMonthPercent === null ? '—' : (collectionsMonthPercent | number:'1.0-1') + '%' }}</span
                     >
                     <span
                       class="rounded-full bg-white/15 text-white px-3 py-1 text-xs ring-1 ring-white/30"
@@ -3559,14 +3545,14 @@
                   <th scope="col" class="px-6 py-3 rounded-s-lg">
                     Details De Performance
                   </th>
-                  <th scope="col" class="py-3">Aujhourd'hui ({{ day }})</th>
+                  <th scope="col" class="py-3">Aujourd’hui · en cours (Kinshasa)</th>
                   <th scope="col" class="px-6 py-3 rounded-e-lg">
                     {{ time.monthFrenchNames[givenMonth - 1] }} {{ givenYear }}
                   </th>
                 </tr>
               </thead>
               <tbody>
-                <tr class="bg-white/80 dark:bg-slate-900/70">
+                <tr *ngIf="!isAmountPerformanceMode" class="bg-white/80 dark:bg-slate-900/70">
                   <th
                     scope="row"
                     class="px-6 py-4 font-medium text-slate-900 whitespace-nowrap dark:text-white"
@@ -3580,17 +3566,22 @@
                     {{ averagePointsMonth }} /{{ totalPointsMonth }}
                   </td>
                 </tr>
+                <tr *ngIf="isAmountPerformanceMode && isAdminUi" class="bg-white/80 dark:bg-slate-900/70">
+                  <th scope="row" class="px-6 py-4 font-medium text-slate-900 whitespace-nowrap dark:text-white">Collecté / attendu (FC)</th>
+                  <td class="px-6 py-4">{{ todayAmountPerformance?.collectedFc | number }} / {{ todayAmountPerformance?.expectedFc | number }}</td>
+                  <td class="px-6 py-4">{{ amountPerformanceSummary?.collectedFc | number }} / {{ amountPerformanceSummary?.expectedFc | number }}</td>
+                </tr>
                 <tr class="bg-white/80 dark:bg-slate-900/70">
                   <th
                     scope="row"
                     class="px-6 py-4 font-medium text-slate-900 whitespace-nowrap dark:text-white"
                   >
-                    Pourcentage De Performance
+                    Performance {{ isAmountPerformanceMode ? 'actuelle' : 'habituelle' }}
                   </th>
                   <td class="px-6 py-4">
-                    {{ employee.performancePercantage }} %
+                    {{ todayPerformancePercent === null ? '—' : (todayPerformancePercent | number:'1.0-1') + '%' }}
                   </td>
-                  <td class="px-6 py-4">{{ performancePercentageMonth }}%</td>
+                  <td class="px-6 py-4">{{ currentPerformancePercent === null ? '—' : (currentPerformancePercent | number:'1.0-1') + '%' }}</td>
                 </tr>
               </tbody>
               <tfoot *ngIf="isAdminUi">
@@ -3649,8 +3640,8 @@
                   Vérification de l’historique collecté / attendu…
                 </div>
                 <div *ngIf="!historicalAmountPerformanceLoading && !historicalAmountPerformanceError">
-                  {{ historicalAmountMonthCount }} mois en performance actuelle ·
-                  {{ historicalLegacyFallbackMonthCount }} mois avec la formule habituelle
+                  {{ historicalAmountMonthCount }} mois en performance actuelle.
+                  Les mois sans montant attendu vérifié restent indisponibles.
                 </div>
                 <div *ngIf="!historicalAmountPerformanceLoading && historicalAmountPerformanceError">
                   {{ historicalAmountPerformanceError }}

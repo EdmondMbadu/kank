@@ -144,6 +144,37 @@ describe('Presence and performance comparison', () => {
     expect(row.attendance).toBe(100); expect(row.performance).toBeNull();
   });
 
+  it('switches every role to collected over expected amounts on the same working days', () => {
+    const input = source();
+    input.amountMode = true;
+    input.employees = input.employees.map((employee) => ({ ...employee, role: 'Vérificateur', amountRecords:
+      weekdays.map((dayKey) => ({ dayKey, expected: 100, total: 20, expectedPresent: true, totalPresent: true })) }));
+    const row = buildPresencePerformanceRows(input)[0];
+    expect(row.performance).toBe(20);
+    expect(row.performanceComplete).toBeTrue();
+    expect(row.attendance).toBe(100);
+  });
+
+  it('uses authoritative collected site totals for manager amount performance', () => {
+    const input = source(); input.amountMode = true;
+    input.employees = input.employees.map((employee) => ({ ...employee, role: 'Manager',
+      amountRecords: weekdays.map((dayKey) => ({ dayKey, expected: 100, total: 20, expectedPresent: true, totalPresent: true })),
+      collectedAmounts: Object.fromEntries(weekdays.map((dayKey) => [dayKey, '10'])) }));
+    expect(buildPresencePerformanceRows(input)[0].performance).toBe(10);
+    input.employees[0].amountRecords = [];
+    expect(buildPresencePerformanceRows(input)[0].performance).toBeNull();
+  });
+
+  it('shows 100% for a manager collection with a verified zero target', () => {
+    const input = source(); input.amountMode = true;
+    input.employees = input.employees.map((employee) => ({ ...employee, role: 'Manager',
+      amountRecords: weekdays.map((dayKey) => ({ dayKey, expected: 0, total: 0, expectedPresent: true, totalPresent: true })),
+      collectedAmounts: { [weekdays[0]]: '14000' } }));
+    const row = buildPresencePerformanceRows(input)[0];
+    expect(row.performance).toBe(100); expect(row.zeroTargetCollection).toBeTrue();
+    expect(row.performanceComplete).toBeTrue();
+  });
+
   it('suppresses correlation for too few points or constant attendance and computes a real trend', () => {
     const base = buildPresencePerformanceRows(source())[0];
     const rows = [20, 40, 60, 80, 100].map((attendance) => ({ ...base, attendance, performance: attendance * 2 }));

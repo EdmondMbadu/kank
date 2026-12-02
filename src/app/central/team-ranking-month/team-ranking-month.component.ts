@@ -56,12 +56,15 @@ import {
   RotationPayrollIssue,
 } from 'src/app/utils/rotation-payroll.util';
 import {
+  amountPerformanceBusinessDate,
+  amountPerformancePeriodLabel,
+  performancePercentForDisplay,
+  hasCollectionWithoutTarget,
   AmountPerformanceDayRecord,
   AmountPerformanceSummary,
   buildAmountPerformanceSummary,
   sumAmountMapThroughDate,
 } from 'src/app/utils/amount-performance.util';
-import { isAmountPerformanceRoleEligible } from 'src/app/utils/amount-performance-role.util';
 import { pointBusinessDay, pointDayTime, pointPerformanceDays, summarizeLogicalEmployeePoints } from 'src/app/utils/point-performance.util';
 import { scalePerformanceBudget } from 'src/app/utils/performance-budget.util';
 import { amountPlacementDays, habitualPlacementDays, placementDay, PlacementParticipant, PlacementSummary, PlacementValue, RankingDetailsView, summarizePlacements } from './ranking-placement.util';
@@ -340,6 +343,15 @@ export class TeamRankingMonthComponent implements OnDestroy {
     byEmployee: Map<string, AmountPerformanceDayRecord[]>;
     byOwner: Map<string, AmountPerformanceDayRecord[]>;
   } | null = null;
+  private presenceAmountHistory: {
+    key: string;
+    byEmployee: Map<string, AmountPerformanceDayRecord[]>;
+    byOwner: Map<string, AmountPerformanceDayRecord[]>;
+  } | null = null;
+  private presenceAmountRequestId = 0;
+  private presenceAmountLoadingKey = '';
+  presenceAmountError = '';
+  get presenceAmountLoading(): boolean { return this.isAmountPerformanceMode && !!this.presenceAmountLoadingKey; }
   private readonly DEFAULT_VACATION_DAYS = 7;
   // Empty means that no trustworthy denominator exists. A real 0% remains
   // the string "0" so the UI can distinguish zero performance from no data.
@@ -370,6 +382,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
   // top-level props
   paidEmployeesToday: any[] = [];
   paidEmployeesWeek: any[] = [];
+  public collectionOnlyEmployees: Employee[] = [];
   public excludedEmployees: any[] = []; // holds NaN or ≤ 0 employees
   public showExcludedForAdmin = false; // admin toggle to include them
 
@@ -596,8 +609,6 @@ export class TeamRankingMonthComponent implements OnDestroy {
   performanceEmployees: Employee[] = [];
   performanceMetricMode: PerformanceMetricMode = 'legacy';
   publishedEmployeePerformanceMode: PerformanceMetricMode = 'legacy';
-  performanceMetricSettingSaving = false;
-  performanceMetricSettingMessage = '';
   private performanceMetricSettingsSub?: Subscription;
   amountPerformanceSummary: AmountPerformanceSummary | null = null;
   amountPerformanceLoading = false;
@@ -606,6 +617,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
     string,
     AmountPerformanceSummary
   > = {};
+  private amountPerformancePending?: { key: string; work: Promise<void> };
   private amountPerformanceLoadedKey = '';
   private amountPerformanceLoadingKey = '';
   private amountPerformanceRequestId = 0;
@@ -1516,6 +1528,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
         this.presenceAnalyticsComponent = chart.PresencePerformanceComponent;
       }
       await this.loadPresenceExceptionDaysForSelection();
+      await this.loadPresenceAmountHistory();
     } catch (error) {
       console.error('Failed to load presence analytics', error);
       this.presenceAnalyticsError = 'Impossible de charger le graphique. Fermez puis ouvrez cette section pour réessayer.';
@@ -1529,8 +1542,54 @@ export class TeamRankingMonthComponent implements OnDestroy {
     this.presenceBulkMessage = '';
     this.ensurePresenceExceptionDate();
     this.invalidatePresenceCache();
-    // No photos, payment ledgers, or amount-performance queries for this chart.
     void this.loadPresenceExceptionDaysForSelection();
+    void this.loadPresenceAmountHistory();
+  }
+
+  private presenceAmountKey(): string {
+    return `${this.presenceYear}-${this.presenceMonth}|${this.placementRosterKey()}`;
+  }
+
+  private async loadPresenceAmountHistory(): Promise<void> {
+    if (!this.auth.isAdmin || !this.presenceAnalyticsOpen || !this.isAmountPerformanceMode) return;
+    const key = this.presenceAmountKey();
+    if (this.presenceAmountHistory?.key === key || this.presenceAmountLoadingKey === key) return;
+    const requestId = ++this.presenceAmountRequestId;
+    this.presenceAmountLoadingKey = key;
+    this.presenceAmountError = '';
+    const month = Number(this.presenceMonth), year = Number(this.presenceYear);
+    try {
+      // Reuse the ranking's records when both sections show the same month.
+      if (month === Number(this.givenMonth) && year === Number(this.givenYear) &&
+          this.amountPlacementHistory?.key === this.amountPerformanceCacheKey()) {
+        this.presenceAmountHistory = { ...this.amountPlacementHistory, key };
+        return;
+      }
+      const pairs = this.amountPerformanceEmployeePairs();
+      const fetched = await Promise.all(pairs.map(({ ownerUid, employeeUid }) =>
+        this.fetchEmployeeAmountRecordsForMonth(ownerUid, employeeUid, month, year)));
+      const raw = new Map(pairs.map((pair, index) => [`${pair.ownerUid}|${pair.employeeUid}`, fetched[index]]));
+      const byEmployee = new Map<string, AmountPerformanceDayRecord[]>();
+      const byOwner = this.siteAmountRecords(raw);
+      for (const group of this.buildLogicalEmployeeGroups(this.allEmployeesAll.length ? this.allEmployeesAll : this.allEmployees)) {
+        const employee = this.chooseLogicalEmployeeRepresentative(group) || group[0];
+        const records = this.mergeLogicalAmountPerformanceRecords(group, employee, raw);
+        byEmployee.set(this.amountPerformanceEmployeeKey(employee), records);
+      }
+      if (requestId === this.presenceAmountRequestId && key === this.presenceAmountKey()) {
+        this.presenceAmountHistory = { key, byEmployee, byOwner };
+      }
+    } catch (error) {
+      if (requestId === this.presenceAmountRequestId) {
+        console.error('Failed to load presence amount performance:', error);
+        this.presenceAmountError = 'Performance actuelle indisponible. Fermez puis ouvrez cette section pour réessayer.';
+      }
+    } finally {
+      if (requestId === this.presenceAmountRequestId) {
+        this.presenceAmountLoadingKey = '';
+        this.invalidatePresenceCache();
+      }
+    }
   }
 
   get presenceAnalyticsInputs(): Record<string, unknown> | null {
@@ -1543,8 +1602,8 @@ export class TeamRankingMonthComponent implements OnDestroy {
     // A missing expectation in the ranking's selected month must not suppress
     // a different month in this independently scoped chart. Only stream failures
     // make the already-loaded source unreliable for every month.
-    const performanceReady = this.rankingFailedOwners.size === 0;
-    const key = [this.presenceCacheVersion, this.presenceMonth, this.presenceYear, throughDay, exceptionsReady, performanceReady].join('|');
+    const performanceReady = this.rankingFailedOwners.size === 0 && (!this.isAmountPerformanceMode || this.presenceAmountHistory?.key === this.presenceAmountKey());
+    const key = [this.presenceCacheVersion, this.presenceMonth, this.presenceYear, throughDay, exceptionsReady, performanceReady, this.isAmountPerformanceMode].join('|');
     if (this.presenceAnalyticsInputsKey === key && this.presenceAnalyticsEmployees === this.allEmployees) return this.presenceAnalyticsInputsCache;
     const [todayMonth, todayDay, todayYear] = throughDay.split('-').map(Number);
     const isCurrent = this.presenceMonth === todayMonth && this.presenceYear === todayYear;
@@ -1566,7 +1625,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
     const source: PresencePerformanceSource = {
       month: Number(this.presenceMonth), year: Number(this.presenceYear), throughDay,
       periodLabel: `${this.presenceMonthLabel} ${this.presenceYear}${isCurrent ? ` — jusqu'au ${todayDay}` : ''} · ${this.presenceAnalyticsIncludeToday ? 'Journée en cours incluse' : 'Journées terminées'} (Kinshasa)`,
-      exceptionsReady, performanceReady,
+      exceptionsReady, performanceReady, amountMode: this.isAmountPerformanceMode,
       excludedDates: Object.keys(this.presenceExceptionDays),
       employees: (this.allEmployees || []).map((employee) => {
         const records = this.logicalEmployeeGroupsByRepresentativeKey.get(this.employeeRecordKey(employee)) || [employee];
@@ -1577,6 +1636,13 @@ export class TeamRankingMonthComponent implements OnDestroy {
           records: [employee, ...records.filter((record) => record !== employee)],
           teamKey: this.employeeOwnerUid(employee),
           teamRecordGroups: employee.role?.toLowerCase().includes('manager') ? teamGroups.get(this.employeeOwnerUid(employee)) || [] : undefined,
+          amountRecords: this.usesSiteAmountPerformanceScope(employee)
+            ? this.presenceAmountHistory?.byOwner.get(this.employeeOwnerUid(employee))
+            : this.presenceAmountHistory?.byEmployee.get(this.amountPerformanceEmployeeKey(employee)),
+          amountSiteScope: this.usesSiteAmountPerformanceScope(employee),
+          collectedAmounts: this.usesSiteAmountPerformanceScope(employee)
+            ? this.allUsers.find((user) => user.uid === this.employeeOwnerUid(employee))?.dailyReimbursement
+            : undefined,
         };
       }),
       isEmployed: (employee, day) => this.isPresenceDayInsideEmployment(employee, day),
@@ -5043,11 +5109,12 @@ export class TeamRankingMonthComponent implements OnDestroy {
       if (day === this.habitualLastDay) return;
       this.habitualLastDay = day;
       this.refreshLogicalPerformanceMetrics();
+      if (this.isAmountPerformanceMode) void this.loadAmountPerformancePreview();
     }, 60000);
     this.resetAmountPerformancePreview();
     this.performanceMetricSettingsSub =
-      this.performanceMetricSettings.employeeMode$.subscribe((mode) => {
-        this.applyPublishedEmployeePerformanceMode(mode);
+      this.performanceMetricSettings.viewState$.subscribe(({ publishedMode, previewMode }) => {
+        this.applyPublishedEmployeePerformanceMode(publishedMode, previewMode);
       });
     if (this.auth.isInvestigator) {
       this.rankingMode = 'performance';
@@ -5467,7 +5534,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
       if (amountPercent !== null && amountPercent !== undefined) {
         return this.amountPerformanceSummary?.visualPercent ?? 0;
       }
-      if (this.auth.isAdmin) return 0;
+      return 0;
     }
     const n = parseFloat(this.averagePerformancePercentage || '0');
     return Math.min(100, Math.max(0, isNaN(n) ? 0 : n));
@@ -5479,12 +5546,28 @@ export class TeamRankingMonthComponent implements OnDestroy {
       if (amountPercent !== null && amountPercent !== undefined) {
         return amountPercent;
       }
-      if (this.auth.isAdmin) return null;
+      return null;
     }
     const rawValue = String(this.averagePerformancePercentage ?? '').trim();
     if (!rawValue) return null;
     const value = Number(rawValue);
     return Number.isFinite(value) ? value : null;
+  }
+
+  get currentPerformanceDisplayPercent(): number | null {
+    return performancePercentForDisplay(this.currentPerformancePercent);
+  }
+
+  get globalHasCollectionWithoutTarget(): boolean {
+    return this.isAmountPerformanceMode && hasCollectionWithoutTarget(this.amountPerformanceSummary);
+  }
+
+  employeePerformanceDisplayPercent(employee: Employee): number | null {
+    return performancePercentForDisplay(this.employeePerformancePercent(employee));
+  }
+
+  employeeHasCollectionWithoutTarget(employee: Employee): boolean {
+    return this.employeeUsesAmountPerformance(employee) && hasCollectionWithoutTarget(this.employeeAmountPerformanceSummary(employee));
   }
 
   get isAmountPerformanceMode(): boolean {
@@ -5513,7 +5596,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
       if (amountPercent !== null && amountPercent !== undefined) {
         return amountPercent;
       }
-      if (this.auth.isAdmin) return null;
+      return null;
     }
     const rawValue = String(employee.performancePercentageMonth ?? '').trim();
     if (!rawValue) return null;
@@ -5527,7 +5610,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
       if (amountSummary?.percent !== null && amountSummary?.percent !== undefined) {
         return amountSummary.visualPercent;
       }
-      if (this.auth.isAdmin) return 0;
+      return 0;
     }
     const value = this.employeePerformancePercent(employee);
     return value === null ? 0 : Math.max(0, Math.min(100, value));
@@ -5540,21 +5623,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
   }
 
   employeeUsesAmountPerformance(employee: Employee): boolean {
-    return (
-      this.isAmountPerformanceMode &&
-      isAmountPerformanceRoleEligible(employee?.role)
-    );
-  }
-
-  get amountPerformanceThroughLabel(): string {
-    const date = this.amountPerformanceSummary?.throughDate;
-    if (!date) return '';
-    return new Intl.DateTimeFormat('fr-FR', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      timeZone: 'Africa/Kinshasa',
-    }).format(date);
+    return this.isAmountPerformanceMode;
   }
 
   get amountPerformanceStatusLabel(): string {
@@ -5572,20 +5641,15 @@ export class TeamRankingMonthComponent implements OnDestroy {
   }
 
   private applyPublishedEmployeePerformanceMode(
-    mode: PerformanceMetricMode
+    mode: PerformanceMetricMode, previewMode: PerformanceMetricMode | null = null
   ): void {
+    this.closeRankingDetails();
     this.publishedEmployeePerformanceMode = mode;
 
-    // The ranking page is also an admin preview. Start it from the published
-    // employee setting so a fresh navigation is consistent with employee pages.
-    // The admin-only preview toggle can still override this locally afterward.
-    if (this.auth.isAdmin) {
-      this.performanceMetricMode = mode;
-    }
-
+    this.performanceMetricMode = this.auth.isAdmin ? previewMode ?? mode : mode;
     if (this.isAmountPerformanceMode) {
       if (this.allEmployeesAll?.length) {
-        void this.loadAmountPerformancePreview();
+        void this.loadAmountPerformancePreview().then(() => this.loadPresenceAmountHistory());
       } else {
         // Employees/sites load independently. Keep the amount view in a loading
         // state until afterEmployeesAggregated() can launch the cached query.
@@ -5595,6 +5659,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
     }
 
     this.amountPerformanceLoading = false;
+    this.presenceAmountError = '';
     this.sortEmployeesByPerformance();
     this.setGraphics();
   }
@@ -5608,41 +5673,6 @@ export class TeamRankingMonthComponent implements OnDestroy {
     this.sortEmployeesByPerformance();
   }
 
-  async publishEmployeePerformanceMode(
-    mode: PerformanceMetricMode
-  ): Promise<void> {
-    if (!this.auth.isAdmin || this.performanceMetricSettingSaving) return;
-
-    this.performanceMetricSettingSaving = true;
-    this.performanceMetricSettingMessage = '';
-    try {
-      await this.ensurePersistedAdminWriteAccess();
-      await this.performanceMetricSettings.updateEmployeeMode(
-        mode,
-        this.auth.currentUser?.uid
-      );
-      this.publishedEmployeePerformanceMode = mode;
-      this.performanceMetricMode = mode;
-
-      if (mode === 'amount') {
-        await this.loadAmountPerformancePreview();
-      } else {
-        this.sortEmployeesByPerformance();
-        this.setGraphics();
-      }
-      this.performanceMetricSettingMessage =
-        mode === 'amount'
-          ? 'Performance actuelle publiée aux employés.'
-          : 'Performance habituelle publiée aux employés.';
-    } catch (error) {
-      console.error('Failed to publish employee performance mode:', error);
-      this.performanceMetricSettingMessage =
-        "Impossible d'enregistrer la performance visible aux employés.";
-    } finally {
-      this.performanceMetricSettingSaving = false;
-    }
-  }
-
   async retryAmountPerformancePreview(): Promise<void> {
     if (!this.auth.isAdmin || !this.isAmountPerformanceMode) return;
     this.amountPerformanceLoadedKey = '';
@@ -5653,6 +5683,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
     this.amountPlacementHistory = null;
     this.invalidateRankingDetails();
     this.amountPerformanceRequestId += 1;
+    this.amountPerformancePending = undefined;
     this.amountPerformanceSummary = null;
     this.amountPerformanceByEmployee = {};
     this.amountPerformanceLoading = false;
@@ -5662,19 +5693,11 @@ export class TeamRankingMonthComponent implements OnDestroy {
   }
 
   private amountPerformanceBusinessDate(): Date {
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'Africa/Kinshasa',
-      year: 'numeric',
-      month: 'numeric',
-      day: 'numeric',
-    }).formatToParts(new Date());
-    const numberFor = (type: Intl.DateTimeFormatPartTypes) =>
-      Number(parts.find((part) => part.type === type)?.value || 0);
-    return new Date(
-      numberFor('year'),
-      numberFor('month') - 1,
-      numberFor('day')
-    );
+    return amountPerformanceBusinessDate();
+  }
+
+  get amountPerformancePeriodLabel(): string {
+    return amountPerformancePeriodLabel(this.amountPerformanceSummary);
   }
 
   private amountPerformanceEmployeePairs(): Array<{
@@ -5731,6 +5754,18 @@ export class TeamRankingMonthComponent implements OnDestroy {
     return Array.from(recordsByDay.values());
   }
 
+  private siteAmountRecords(raw: ReadonlyMap<string, AmountPerformanceDayRecord[]>): Map<string, AmountPerformanceDayRecord[]> {
+    const byOwner = new Map<string, Employee[]>();
+    for (const employee of this.allEmployeesAll.length ? this.allEmployeesAll : this.allEmployees) {
+      const owner = this.employeeOwnerUid(employee);
+      byOwner.set(owner, [...(byOwner.get(owner) || []), employee]);
+    }
+    return new Map([...byOwner].map(([owner, employees]) => [owner,
+      this.buildLogicalEmployeeGroups(employees).flatMap((group) =>
+        this.mergeLogicalAmountPerformanceRecords(group, this.chooseLogicalEmployeeRepresentative(group) || group[0], raw)),
+    ]));
+  }
+
   private isManagerEmployee(employee: Employee): boolean {
     return String(employee?.role || '').trim().toLowerCase() === 'manager';
   }
@@ -5785,46 +5820,34 @@ export class TeamRankingMonthComponent implements OnDestroy {
       ownerKey,
       employeeKey,
       activeScopeKey,
+      (this.allUsers || []).map((user) => sumAmountMapThroughDate(user.dailyReimbursement, Number(this.givenMonth), Number(this.givenYear), this.amountPerformanceBusinessDate())).join(','),
       this.givenYear,
       this.givenMonth,
+      pointBusinessDay(new Date(Date.now() - 86400000)),
     ].join('|');
   }
 
   private async fetchEmployeeAmountRecordsForMonth(
-    ownerUid: string,
-    employeeUid: string,
-    month: number,
-    year: number
+    ownerUid: string, employeeUid: string, month: number, year: number
   ): Promise<AmountPerformanceDayRecord[]> {
-    const monthKey = `${year}-${String(month).padStart(2, '0')}`;
-    const collection = this.afs.collection(
-      `users/${ownerUid}/employees/${employeeUid}/dayTotals`,
-      (ref) => ref.where('monthKey', '==', monthKey)
+    const rows = await this.data.getEmployeeAmountRecordsForMonth(
+      `${year}-${String(month).padStart(2, '0')}`, [ownerUid]
     );
-    const snapshot = await firstValueFrom(collection.get());
-    const records: AmountPerformanceDayRecord[] = [];
-
-    snapshot.forEach((doc) => {
-      const data: any = doc.data() || {};
-      records.push({
-        dayKey: doc.id,
-        expected: Number(data.expected || 0),
-        total: Number(data.total ?? data.collected ?? data.paid ?? 0),
-        expectedPresent: Object.prototype.hasOwnProperty.call(
-          data,
-          'expected'
-        ),
-        totalPresent:
-          Object.prototype.hasOwnProperty.call(data, 'total') ||
-          Object.prototype.hasOwnProperty.call(data, 'collected') ||
-          Object.prototype.hasOwnProperty.call(data, 'paid'),
-        employeeUid,
-      });
-    });
-    return records;
+    return rows.filter((row) => row.employeeUid === employeeUid);
   }
 
-  private async loadAmountPerformancePreview(): Promise<void> {
+  private loadAmountPerformancePreview(): Promise<void> {
+    if (!this.isAmountPerformanceMode) return Promise.resolve();
+    const key = this.amountPerformanceCacheKey();
+    if (this.amountPerformancePending?.key === key) return this.amountPerformancePending.work;
+    const work = this.calculateAmountPerformancePreview().finally(() => {
+      if (this.amountPerformancePending?.work === work) this.amountPerformancePending = undefined;
+    });
+    this.amountPerformancePending = { key, work };
+    return work;
+  }
+
+  private async calculateAmountPerformancePreview(): Promise<void> {
     if (!this.isAmountPerformanceMode) return;
 
     const employeePairs = this.amountPerformanceEmployeePairs();
@@ -5877,7 +5900,9 @@ export class TeamRankingMonthComponent implements OnDestroy {
         string,
         AmountPerformanceDayRecord[]
       >();
-      const recordsByOwner = new Map<string, AmountPerformanceDayRecord[]>();
+      // A manager owns every workload at their site, including a source
+      // record whose employee is currently represented at a rotation site.
+      const recordsByOwner = this.siteAmountRecords(recordsByEmployeeKey);
       const logicalGroups = this.buildLogicalEmployeeGroups(
         this.allEmployeesAll?.length ? this.allEmployeesAll : this.allEmployees
       );
@@ -5893,11 +5918,6 @@ export class TeamRankingMonthComponent implements OnDestroy {
         const representativeKey =
           this.amountPerformanceEmployeeKey(representative);
         logicalRecordsByEmployeeKey.set(representativeKey, mergedRecords);
-        const ownerUid = this.employeeOwnerUid(representative);
-        recordsByOwner.set(ownerUid, [
-          ...(recordsByOwner.get(ownerUid) || []),
-          ...mergedRecords,
-        ]);
       }
       const records = Array.from(logicalRecordsByEmployeeKey.values()).flat();
       const employeeTotals = buildAmountPerformanceSummary({
@@ -6969,6 +6989,18 @@ export class TeamRankingMonthComponent implements OnDestroy {
     }
   }
 
+  private async paymentTotalsForDays(days: readonly string[], employees: Employee[]): Promise<Map<string, { total: number; count: number }>> {
+    const owners = [...new Set(employees.map((employee) => this.employeeOwnerUid(employee) || this.auth.currentUser?.uid || '').filter(Boolean))];
+    const months = [...new Set(days.map((day) => {
+      const [month, , year] = day.split('-').map(Number);
+      return `${year}-${String(month).padStart(2, '0')}`;
+    }))];
+    const requested = new Set(days);
+    const records = (await Promise.all(months.map((month) => this.data.getEmployeePaymentHistoryForMonth(month, owners)))).flat();
+    return new Map(records.filter((record) => requested.has(record.dayKey))
+      .map((record) => [`${record.ownerUid}|${record.employeeUid}|${record.dayKey}`, { total: record.total, count: record.count }]));
+  }
+
   private async loadDailyTotalsForEmployees() {
     if (!this.allEmployees?.length) {
       this.logDebug(
@@ -6984,6 +7016,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
     this.loadingDaily = true;
     const selectedDay = this.todayDayKey;
     const requestId = ++this.paymentPlacementRequests.day;
+    const roster = this.placementRosterKey();
 
     try {
       // Use the full set (active + inactive) to fetch day totals
@@ -6991,7 +7024,8 @@ export class TeamRankingMonthComponent implements OnDestroy {
         this.allEmployeesAll?.length ? this.allEmployeesAll : this.allEmployees
       ) as any[];
 
-      // 1) Fetch day totals for ALL employees (by owner/location)
+      const paymentRecords = await this.paymentTotalsForDays([selectedDay], everyone);
+      // Aggregate only the selected day from the shared monthly snapshot.
       const totalsByRecordKey = new Map<
         string,
         { total: number; count: number; ownerUid: string; status: string }
@@ -7000,11 +7034,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
         everyone.map(async (e) => {
           if (!e?.uid) return;
           const ownerUid = e?.tempUser?.uid || this.auth.currentUser.uid;
-          const { total, count } = await this.data.getEmployeeDayTotalsForDay(
-            ownerUid,
-            e.uid,
-            selectedDay
-          );
+          const { total, count } = paymentRecords.get(`${ownerUid}|${e.uid}|${selectedDay}`) || { total: 0, count: 0 };
           totalsByRecordKey.set(this.employeeRecordKey(e), {
             total,
             count,
@@ -7016,10 +7046,9 @@ export class TeamRankingMonthComponent implements OnDestroy {
       this.logDebug('Daily totals fetched', {
         employees: totalsByRecordKey.size,
       });
-      if (requestId !== this.paymentPlacementRequests.day || selectedDay !== this.todayDayKey) return;
+      if (requestId !== this.paymentPlacementRequests.day || selectedDay !== this.todayDayKey || roster !== this.placementRosterKey()) return;
       // A normal daily refresh can update a day already retained by the month/week.
       // It never expands the retained period or initiates another read.
-      const roster = this.placementRosterKey();
       [...this.paymentPlacementHistory.values(), ...this.requestedPlacementHistory.values()].forEach((snapshot) => {
         if (snapshot.roster === roster && snapshot.records.has(selectedDay)) {
           snapshot.records.set(selectedDay, totalsByRecordKey);
@@ -7169,6 +7198,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
         this.allEmployeesAll?.length ? this.allEmployeesAll : this.allEmployees
       ) as any[];
 
+      const paymentRecords = await this.paymentTotalsForDays(weekKeys, everyone);
       const weekTotalsByRecordKey = new Map<
         string,
         { total: number; count: number; ownerUid: string; status: string }
@@ -7184,7 +7214,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
           await Promise.all(
             weekKeys.map(async (k) => {
               const { total, count } =
-                await this.data.getEmployeeDayTotalsForDay(ownerUid, e.uid, k);
+                paymentRecords.get(`${ownerUid}|${e.uid}|${k}`) || { total: 0, count: 0 };
               placementSnapshot.records.get(k)!.set(this.employeeRecordKey(e), {
                 total, count, ownerUid, status: e.status || 'Travaille',
               });
@@ -7206,7 +7236,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
         daysCount: weekKeys.length,
       });
       this.commitPaymentPlacementHistory('week', placementSnapshot);
-      if (placementSnapshot.requestId !== this.paymentPlacementRequests.week) return;
+      if (placementSnapshot.requestId !== this.paymentPlacementRequests.week || placementSnapshot.roster !== this.placementRosterKey()) return;
 
       const adjusted = this.aggregatePaymentTotalsByLogicalEmployee(
         everyone,
@@ -7276,6 +7306,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
     if (!Array.isArray(this.allEmployees)) {
       this.performanceEmployees = [];
       this.excludedEmployees = [];
+      this.collectionOnlyEmployees = [];
       this.performanceFallbackActive = false;
       this.performanceFallbackReason = '';
       return;
@@ -7301,6 +7332,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
     }
 
     this.excludedEmployees = excluded;
+    this.collectionOnlyEmployees = excluded.filter((employee) => this.employeeHasCollectionWithoutTarget(employee));
 
     // If admin enabled the toggle, merge excluded back into the displayed list
     if (this.auth?.isAdmin && this.showExcludedForAdmin) {
@@ -7871,6 +7903,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
       ) as any[];
 
       // 1) collect raw per-employee monthly totals
+      const paymentRecords = await this.paymentTotalsForDays(monthKeys, everyone);
       const monthTotalsByRecordKey = new Map<
         string,
         { total: number; count: number; ownerUid: string; status: string }
@@ -7886,7 +7919,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
           await Promise.all(
             monthKeys.map(async (k) => {
               const { total, count } =
-                await this.data.getEmployeeDayTotalsForDay(ownerUid, e.uid, k);
+                paymentRecords.get(`${ownerUid}|${e.uid}|${k}`) || { total: 0, count: 0 };
               placementSnapshot.records.get(k)!.set(this.employeeRecordKey(e), {
                 total, count, ownerUid, status: e.status || 'Travaille',
               });
@@ -7908,7 +7941,7 @@ export class TeamRankingMonthComponent implements OnDestroy {
         daysCount: monthKeys.length,
       });
       this.commitPaymentPlacementHistory('month', placementSnapshot);
-      if (placementSnapshot.requestId !== this.paymentPlacementRequests.month) return;
+      if (placementSnapshot.requestId !== this.paymentPlacementRequests.month || placementSnapshot.roster !== this.placementRosterKey()) return;
 
       // 2) aggregate every physical employee exactly once, even when source
       // and rotation documents both have payment activity during the month.
@@ -9553,6 +9586,9 @@ export class TeamRankingMonthComponent implements OnDestroy {
 
   private afterEmployeesAggregated(allEmployees: Employee[], refreshLedgers = true): void {
     this.allEmployeesAll = allEmployees;
+    this.presenceAmountHistory = null;
+    this.presenceAmountLoadingKey = '';
+    this.presenceAmountRequestId++;
     this.initializeGlobalFoundationRuleDefaults(allEmployees);
     this.filterAndInitializeEmployees(allEmployees, this.currentClients);
     this.ensurePresenceEmployeeSelection();
@@ -9583,9 +9619,10 @@ export class TeamRankingMonthComponent implements OnDestroy {
 
     this.setGraphics();
 
-    if (refreshLedgers && this.isAmountPerformanceMode) {
+    if (this.isAmountPerformanceMode) {
       void this.loadAmountPerformancePreview();
     }
+    void this.loadPresenceAmountHistory();
 
     this.recomputePayrollRowsForAdmin();
   }

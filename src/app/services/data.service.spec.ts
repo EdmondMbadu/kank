@@ -113,6 +113,62 @@ describe('DataService', () => {
       expect(where).toHaveBeenCalledOnceWith('monthKey', '==', '2026-07');
       expect(get).toHaveBeenCalledOnceWith({ source: 'server' });
     });
+    it('shares one in-flight monthly read across amount cards, site scopes and payment views', async () => {
+      const [a, b, payments] = await Promise.all([
+        service.getEmployeeAmountRecordsForMonth('2026-07', ['a']),
+        service.getEmployeeAmountRecordsForMonth('2026-07', ['b']),
+        service.getEmployeePaymentHistoryForMonth('2026-07', ['a', 'b']),
+      ]);
+      expect(a.length).toBe(1); expect(a[0].ownerUid).toBe('a'); expect(a[0].total).toBe(200);
+      expect(a[0].expectedPresent).toBeFalse();
+      expect(b.length).toBe(1); expect(b[0].ownerUid).toBe('b');
+      expect(payments.length).toBe(2);
+      expect(get).toHaveBeenCalledTimes(1);
+      await service.getEmployeeAmountRecordsForMonth('2026-07', ['a']);
+      expect(get).toHaveBeenCalledTimes(1);
+    });
+    it('refreshes expired reads, isolates accounts, and invalidates edited months', async () => {
+      let now = 1000;
+      spyOn(Date, 'now').and.callFake(() => now);
+      await service.getEmployeeAmountRecordsForMonth('2026-07', ['a']);
+      now += 60001;
+      await service.getEmployeeAmountRecordsForMonth('2026-07', ['a']);
+      expect(get).toHaveBeenCalledTimes(2);
+      (service as any).auth.currentUser = { uid: 'different-account' };
+      await service.getEmployeeAmountRecordsForMonth('2026-07', ['a']);
+      expect(get).toHaveBeenCalledTimes(3);
+      service.invalidateEmployeeMonthTotals('2026-07');
+      await service.getEmployeeAmountRecordsForMonth('2026-07', ['a']);
+      expect(get).toHaveBeenCalledTimes(4);
+    });
+    it('joins yearly chart reads across employees instead of evicting pending months', async () => {
+      const months = Array.from({ length: 12 }, (_, index) => `2026-${String(index + 1).padStart(2, '0')}`);
+      await Promise.all(['a', 'b', 'a'].flatMap((owner) => months.map((month) => service.getEmployeeAmountRecordsForMonth(month, [owner]))));
+      expect(get).toHaveBeenCalledTimes(12);
+    });
+    it('invalidates a successful payment’s month before the aggregate update', async () => {
+      await service.getEmployeeAmountRecordsForMonth('2026-07', ['a']);
+      (service as any).auth.currentUser = { uid: '' };
+      const afs = (service as any).afs;
+      afs.collection = () => ({ ref: { get: async () => ({ docs: [] }) } });
+      afs.doc = () => ({ ref: {} });
+      afs.firestore.runTransaction = async () => undefined;
+      spyOn<any>(service, 'updateUserInfoForClientPayment').and.callFake(async () => {
+        await service.getEmployeeAmountRecordsForMonth('2026-07', ['a']);
+      });
+      await service.clientPaymentAndStats({ uid: 'client' } as any, '0', '7-20-2026', '10');
+      expect(get).toHaveBeenCalledTimes(2);
+    });
+    it('keeps failed reads retryable and rejects corrupt expected amounts', async () => {
+      get.and.rejectWith(new Error('offline'));
+      await expectAsync(service.getEmployeeAmountRecordsForMonth('2026-07', ['a'])).toBeRejected();
+      get.and.callFake(async () => ({ forEach: (callback: any) => docs.forEach(callback) }));
+      await service.getEmployeeAmountRecordsForMonth('2026-07', ['a']);
+      expect(get).toHaveBeenCalledTimes(2);
+      service.invalidateEmployeeMonthTotals('2026-07');
+      docs.push(stored('users/a/employees/e2/dayTotals/7-20-2026', { expected: -100 }));
+      await expectAsync(service.getEmployeeAmountRecordsForMonth('2026-07', ['a'])).toBeRejected();
+    });
     it('skips invalid selections without a read and rejects failures instead of returning partial history', async () => {
       expect(await service.getEmployeePaymentHistoryForMonth('2026-13', ['a'])).toEqual([]);
       expect(await service.getEmployeePaymentHistoryForMonth('2026-07', [])).toEqual([]);

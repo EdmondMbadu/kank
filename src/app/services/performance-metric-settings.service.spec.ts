@@ -1,4 +1,4 @@
-import { firstValueFrom, of, throwError } from 'rxjs';
+import { BehaviorSubject, firstValueFrom, of, throwError } from 'rxjs';
 
 import {
   normalizePerformanceMetricMode,
@@ -6,6 +6,30 @@ import {
 } from './performance-metric-settings.service';
 
 describe('PerformanceMetricSettingsService', () => {
+  it('shares a private preview across page subscriptions without changing the published mode', () => {
+    const stored = new BehaviorSubject({ employeeMode: 'legacy' });
+    const set = jasmine.createSpy('set');
+    const service = new PerformanceMetricSettingsService({ doc: () => ({ valueChanges: () => stored, set }) } as any);
+    const first: any[] = [], second: any[] = [];
+    const a = service.viewState$.subscribe((state) => first.push(state));
+    service.setAdminPreviewMode('amount');
+    a.unsubscribe(); // Navigation destroys the first page.
+    const b = service.viewState$.subscribe((state) => second.push(state));
+    expect(second[0]).toEqual({ publishedMode: 'legacy', previewMode: 'amount' });
+    stored.next({ employeeMode: 'amount' });
+    expect(second[1].publishedMode).toBe('amount');
+    service.setAdminPreviewMode(null);
+    expect(second[2]).toEqual({ publishedMode: 'amount', previewMode: null });
+    expect(set).not.toHaveBeenCalled();
+    b.unsubscribe();
+  });
+
+  it('retains the private preview when publication fails', async () => {
+    const service = new PerformanceMetricSettingsService({ doc: () => ({ valueChanges: () => of({ employeeMode: 'legacy' }), set: () => Promise.reject(new Error('denied')) }) } as any);
+    service.setAdminPreviewMode('amount');
+    await expectAsync(service.updateEmployeeMode('amount', 'admin')).toBeRejected();
+    expect(await firstValueFrom(service.viewState$)).toEqual({ publishedMode: 'legacy', previewMode: 'amount' });
+  });
   it('defaults every missing or invalid persisted value to the legacy mode', () => {
     expect(normalizePerformanceMetricMode(undefined)).toBe('legacy');
     expect(normalizePerformanceMetricMode(null)).toBe('legacy');
