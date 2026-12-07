@@ -80,6 +80,7 @@ test('authenticated staff can upload every critical operational file type', asyn
     ['foundation-receipts/employee-1/payment.pdf', 'application/pdf'],
     ['reviews/client-1/message.webm', 'audio/webm'],
     ['audit-conversations/client-1/conversation.m4a', 'audio/mp4'],
+    ['audit-client-comments/client-1/photo.heic', 'image/heic'],
   ];
 
   for (const [objectPath, contentType] of operationalUploads) {
@@ -89,12 +90,12 @@ test('authenticated staff can upload every critical operational file type', asyn
   }
 });
 
-test('audit audio byte fallback works with the AngularFire Firebase version and staff rules', async () => {
+test('audit media byte fallback works with the AngularFire Firebase version and staff rules', async () => {
   const assert = require('node:assert/strict');
   const { createRequire, Module } = require('node:module');
   const ts = require('typescript');
   const { File } = require('node:buffer');
-  const sourcePath = path.join(ROOT, 'src/app/utils/audit-audio-upload.util.ts');
+  const sourcePath = path.join(ROOT, 'src/app/utils/audit-media-upload.util.ts');
   const compiled = ts.transpileModule(fs.readFileSync(sourcePath, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   });
@@ -120,7 +121,7 @@ test('audit audio byte fallback works with the AngularFire Firebase version and 
       protocols.push(request.headers['X-Goog-Upload-Protocol']);
       return nativeRequest(request, ...rest);
     };
-    const result = await loaded.exports.uploadAuditAudioBytes(
+    const result = await loaded.exports.uploadAuditMediaBytes(
       { storage }, 'audit-conversations/client-1/iphone-fallback.m4a',
       new File([new Uint8Array(632389)], 'Enregistrement d’appel.m4a', { type: 'audio/mp4' }),
       { contentType: 'audio/mp4', customMetadata: { fileName: 'Enregistrement d’appel.m4a', debtCycle: '3' } }
@@ -130,6 +131,16 @@ test('audit audio byte fallback works with the AngularFire Firebase version and 
     assert.equal(metadata.contentType, 'audio/mp4');
     assert.equal(metadata.customMetadata.debtCycle, '3');
     assert.match(await result.ref.getDownloadURL(), /alt=media/);
+    const image = await loaded.exports.uploadAuditMediaBytes(
+      { storage }, 'audit-client-comments/client-1/iphone-photo.heic',
+      new File([new Uint8Array(1024)], 'photo.heic', { type: 'image/heic' }),
+      { contentType: 'image/heic', customMetadata: { commentAttachmentType: 'image' } }
+    );
+    const imageMetadata = await image.ref.getMetadata();
+    assert.equal(imageMetadata.size, 1024);
+    assert.equal(imageMetadata.contentType, 'image/heic');
+    assert.equal(imageMetadata.customMetadata.commentAttachmentType, 'image');
+    assert.match(await image.ref.getDownloadURL(), /alt=media/);
     assert.ok(protocols.includes('multipart'));
     assert.ok(!protocols.includes('resumable'));
   } finally {

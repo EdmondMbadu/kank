@@ -127,4 +127,14 @@ describe('investigation feedback media diagnostics', () => {
       createdAt: jasmine.any(Date),
     }));
   });
+
+  it('records comment attachment failures with a separate source and stage', () => {
+    const { service, add } = setup();
+    const image = new File(['photo'], 'photo.heic', { type: 'image/heic' });
+    service.logAuditClientCommentError({ code: 'storage/unknown' }, 'client-50', 'upload-fallback', image);
+    expect(add).toHaveBeenCalledOnceWith(jasmine.objectContaining({
+      source: 'audit-client-comment', stage: 'upload-fallback', clientId: 'client-50',
+      fileType: 'image/heic', fileSize: 5, fileExtension: 'heic',
+    }));
+  });
 });

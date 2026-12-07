@@ -19,7 +19,7 @@ import { AngularFireStorage } from '@angular/fire/compat/storage';
 import { Audit, PendingClient } from 'src/app/models/management';
 import { mediaErrorServerDetails } from 'src/app/utils/media-error-diagnostics.util';
 import { isRetryableStorageError } from 'src/app/utils/client-photo-recovery.util';
-import type { AuditAudioUploadResult } from 'src/app/utils/audit-audio-upload.util';
+import type { AuditMediaUploadResult } from 'src/app/utils/audit-media-upload.util';
 
 type AuditClientCommentType = 'no_answer' | 'fraud' | 'other';
 type AuditClientCommentAttachmentKind = 'image' | 'audio' | 'video';
@@ -157,6 +157,7 @@ export class RegiserPortalComponent {
 
   showAuditConfirmation: boolean = false;
   private auditSaveStage: InvestigationMediaErrorStage = 'upload';
+  private auditCommentSaveStage: InvestigationMediaErrorStage = 'upload';
   private auditPageScroll?: {
     x: number;
     y: number;
@@ -1130,6 +1131,7 @@ export class RegiserPortalComponent {
     }
 
     this.auditClientCommentSubmitting = true;
+    this.auditCommentSaveStage = 'upload';
     try {
       const attachments = this.auditClientCommentAttachmentFile
         ? [
@@ -1153,6 +1155,7 @@ export class RegiserPortalComponent {
       };
 
       const updatedComments = [...this.comments, com];
+      this.auditCommentSaveStage = 'save-comment';
       await this.data.setClientFields(this.client.uid!, {
         comments: updatedComments,
         auditCommentTag: selectedOption.value,
@@ -1173,12 +1176,26 @@ export class RegiserPortalComponent {
       this.setComments();
     } catch (error) {
       console.error('Failed to publish audit client comment:', error);
-      alert(
-        "Une erreur s'est produite lors de la publication du commentaire. Essayer à nouveau."
-      );
+      this.reportAuditClientCommentError(error);
     } finally {
       this.auditClientCommentSubmitting = false;
     }
+  }
+
+  private reportAuditClientCommentError(error: unknown): void {
+    this.data.logAuditClientCommentError(
+      error, this.client.uid || '', this.auditCommentSaveStage,
+      this.auditClientCommentAttachmentFile
+    );
+    const code = String((error as { code?: unknown } | null)?.code || '');
+    const safeCode = /^[a-z0-9/_-]+$/i.test(code) ? ` (${code})` : '';
+    const details = mediaErrorServerDetails(error);
+    const action = this.auditCommentSaveStage === 'save-comment'
+      ? "Impossible d'enregistrer le commentaire."
+      : this.auditCommentSaveStage === 'download-url'
+        ? 'La pièce jointe a été envoyée, mais son lien est indisponible.'
+        : "Impossible d'envoyer la pièce jointe du commentaire.";
+    alert(`${action} Réessayez.${safeCode}${details ? `\n${details}` : ''}`);
   }
 
   selectAuditClientCommentType(type: AuditClientCommentType): void {
@@ -1617,7 +1634,7 @@ export class RegiserPortalComponent {
       },
       contentType: mimeType,
     };
-    let uploadTask: AuditAudioUploadResult;
+    let uploadTask: AuditMediaUploadResult;
     try {
       uploadTask = await this.storage.upload(path, normalizedFile, metadata);
     } catch (error) {
@@ -1626,7 +1643,7 @@ export class RegiserPortalComponent {
       this.auditSaveStage = 'upload-fallback';
       // Reuse the same path so an ambiguous completed transfer cannot create
       // duplicate audio objects. Auth, rules, and metadata stay the same.
-      uploadTask = await this.data.uploadAuditAudioBytes(path, normalizedFile, metadata);
+      uploadTask = await this.data.uploadAuditMediaBytes(path, normalizedFile, metadata);
     }
     this.auditSaveStage = 'download-url';
     const url = await uploadTask.ref.getDownloadURL();
@@ -1796,7 +1813,7 @@ export class RegiserPortalComponent {
     )}`;
     const path = `audit-client-comments/${this.client.uid}/${fileName}`;
 
-    const uploadTask = await this.storage.upload(path, normalizedFile, {
+    const metadata = {
       contentType: mimeType,
       customMetadata: {
         fileName: normalizedFile.name,
@@ -1805,7 +1822,20 @@ export class RegiserPortalComponent {
         commentAttachmentType: this.auditClientCommentAttachmentKind,
         mimeType,
       },
-    });
+    };
+    let uploadTask: AuditMediaUploadResult;
+    try {
+      uploadTask = await this.storage.upload(path, normalizedFile, metadata);
+    } catch (error) {
+      if (!isRetryableStorageError(error)) throw error;
+      this.data.logAuditClientCommentError(
+        error, this.client.uid || '', 'upload', normalizedFile
+      );
+      this.auditCommentSaveStage = 'upload-fallback';
+      // Use the same object and metadata if iOS rejects the resumable transfer.
+      uploadTask = await this.data.uploadAuditMediaBytes(path, normalizedFile, metadata);
+    }
+    this.auditCommentSaveStage = 'download-url';
     const url = await uploadTask.ref.getDownloadURL();
 
     return {

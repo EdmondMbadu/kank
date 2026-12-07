@@ -53,7 +53,7 @@ import { safeMediaDiagnosticText } from '../utils/media-error-diagnostics.util';
 import { defaultPayrollPeriod, parsePayrollPeriod, payrollConfigurationWrite } from '../utils/payroll-period.util';
 import { resolveOriginalRotationPayrollEmployee, resolveRotationPayrollEmployee } from '../utils/rotation-payroll.util';
 import { employeeWithPayrollLedger, hasPayrollLedgerFields, payrollLedgerWrite, payrollTransferSource, rotationPayrollTransferFields } from '../utils/rotation-payroll-transfer.util';
-import { uploadAuditAudioBytes } from '../utils/audit-audio-upload.util';
+import { uploadAuditMediaBytes } from '../utils/audit-media-upload.util';
 import type { UploadMetadata } from 'firebase/storage';
 import firebase from 'firebase/compat/app'; // ① NEW
 import { AmountPerformanceDayRecord } from '../utils/amount-performance.util';
@@ -81,6 +81,7 @@ export type InvestigationMediaErrorStage =
   | 'upload'
   | 'upload-fallback'
   | 'download-url'
+  | 'save-comment'
   | 'save-feedback'
   | 'save-audit';
 
@@ -3678,8 +3679,8 @@ export class DataService {
     }
   }
 
-  uploadAuditAudioBytes(path: string, file: File, metadata: UploadMetadata) {
-    return uploadAuditAudioBytes(this.storage, path, file, metadata);
+  uploadAuditMediaBytes(path: string, file: File, metadata: UploadMetadata) {
+    return uploadAuditMediaBytes(this.storage, path, file, metadata);
   }
 
   // Best effort and deliberately not awaited: diagnostics must never block a
@@ -3704,6 +3705,21 @@ export class DataService {
     file?: File
   ): void {
     this.logClientMediaError('audit-client-verification', error, {
+      ownerId: this.auth.currentUser?.uid || '',
+      clientId,
+      dayKey: '',
+      investigatorId: '',
+      verifierName: '',
+    }, stage, file);
+  }
+
+  logAuditClientCommentError(
+    error: unknown,
+    clientId: string,
+    stage: InvestigationMediaErrorStage,
+    file?: File
+  ): void {
+    this.logClientMediaError('audit-client-comment', error, {
       ownerId: this.auth.currentUser?.uid || '',
       clientId,
       dayKey: '',

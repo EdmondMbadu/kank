@@ -125,6 +125,123 @@ describe('RegiserPortalComponent', () => {
     });
   });
 
+  describe('audit comment attachments', () => {
+    let data: any;
+    let storage: any;
+    let getDownloadURL: jasmine.Spy;
+    const image = () => new File(['iphone-photo'], 'photo.heic', { type: 'image/heic' });
+
+    beforeEach(() => {
+      getDownloadURL = jasmine.createSpy('getDownloadURL').and.resolveTo('https://example.test/photo');
+      storage = { upload: jasmine.createSpy('upload').and.resolveTo({
+        ref: { getDownloadURL }, totalBytes: 12,
+      }) };
+      data = {
+        setClientFields: jasmine.createSpy('setClientFields').and.resolveTo(),
+        logAuditClientCommentError: jasmine.createSpy('logAuditClientCommentError'),
+        uploadAuditMediaBytes: jasmine.createSpy('uploadAuditMediaBytes').and.resolveTo({
+          ref: { getDownloadURL: async () => 'https://example.test/recovered' },
+        }),
+      };
+      component = new RegiserPortalComponent(
+        { isAdmninistrator: true, currentUser: { uid: 'staff-1', firstName: 'Audit' } } as any,
+        { snapshot: { paramMap: { get: () => '50' } } } as any,
+        {} as any,
+        { todaysDate: () => '12-7-2026-9-30-0', convertDateToDesiredFormat: () => '7 déc.' } as any,
+        data, {} as any, storage
+      );
+      component.client.uid = 'client-50';
+      component.personPostingComment = 'Audit';
+      component.comment = 'Photo du client';
+      component.auditClientCommentAttachmentFile = image();
+      spyOn(window, 'confirm').and.returnValue(true);
+      spyOn(window, 'alert');
+      spyOn(console, 'error');
+    });
+
+    it('saves a regular text comment without uploading a file', async () => {
+      component.auditClientCommentAttachmentFile = undefined;
+      await component.addComment();
+      expect(storage.upload).not.toHaveBeenCalled();
+      expect(data.uploadAuditMediaBytes).not.toHaveBeenCalled();
+      expect(data.setClientFields).toHaveBeenCalled();
+      expect(component.client.comments![0].attachments).toBeUndefined();
+    });
+
+    it('saves a successful image upload without invoking the fallback', async () => {
+      await component.addComment();
+      expect(data.uploadAuditMediaBytes).not.toHaveBeenCalled();
+      expect(component.client.comments![0].attachments![0].url).toBe('https://example.test/photo');
+      expect(component.auditClientCommentAttachmentFile).toBeUndefined();
+      expect(window.alert).not.toHaveBeenCalled();
+    });
+
+    for (const kind of ['image', 'audio', 'video'] as const) {
+      it(`recovers a failed iPhone ${kind} upload at the same path before saving the comment`, async () => {
+        const file = kind === 'image' ? image() : new File(['media'], `file.${kind === 'audio' ? 'm4a' : 'mov'}`, {
+          type: kind === 'audio' ? 'audio/mp4' : 'video/quicktime',
+        });
+        component.auditClientCommentAttachmentKind = kind;
+        component.auditClientCommentAttachmentFile = file;
+        storage.upload.and.rejectWith({ code: 'storage/unknown', status: 400 });
+        await component.addComment();
+        const [path, uploaded, metadata] = storage.upload.calls.mostRecent().args;
+        expect(path).toMatch(/^audit-client-comments\/client-50\//);
+        expect(data.uploadAuditMediaBytes).toHaveBeenCalledOnceWith(path, uploaded, metadata);
+        const attachment = component.client.comments![0].attachments![0];
+        expect(attachment.type).toBe(kind);
+        expect(attachment.url).toBe('https://example.test/recovered');
+        expect(attachment.path).toBe(path);
+        expect(attachment.size).toBe(file.size);
+        expect(metadata.contentType).toBe(file.type);
+        expect(window.alert).not.toHaveBeenCalled();
+      });
+    }
+
+    it('does not retry an authorization failure or save an incomplete comment', async () => {
+      const error = { code: 'storage/unauthorized' };
+      storage.upload.and.rejectWith(error);
+      await component.addComment();
+      expect(data.uploadAuditMediaBytes).not.toHaveBeenCalled();
+      expect(data.setClientFields).not.toHaveBeenCalled();
+      expect(data.logAuditClientCommentError).toHaveBeenCalledWith(error, 'client-50', 'upload', jasmine.any(File));
+      expect(window.alert).toHaveBeenCalledWith(jasmine.stringMatching('storage/unauthorized'));
+      expect(component.auditClientCommentSubmitting).toBeFalse();
+      expect(component.auditClientCommentAttachmentFile).toBeDefined();
+    });
+
+    it('reports a failed fallback and retains the draft and image', async () => {
+      const error = { code: 'storage/unknown', status: 412,
+        customData: { serverResponse: '{"error":{"message":"Upload service unavailable"}}' } };
+      storage.upload.and.rejectWith(error);
+      data.uploadAuditMediaBytes.and.rejectWith(error);
+      await component.addComment();
+      expect(data.setClientFields).not.toHaveBeenCalled();
+      expect(data.logAuditClientCommentError).toHaveBeenCalledWith(error, 'client-50', 'upload-fallback', jasmine.any(File));
+      expect(window.alert).toHaveBeenCalledWith(jasmine.stringMatching('HTTP 412 : Upload service unavailable'));
+      expect(component.comment).toBe('Photo du client');
+      expect(component.auditClientCommentAttachmentFile).toBeDefined();
+    });
+
+    it('distinguishes a download URL failure from a failed upload', async () => {
+      const error = { code: 'storage/unknown' };
+      getDownloadURL.and.rejectWith(error);
+      await component.addComment();
+      expect(data.uploadAuditMediaBytes).not.toHaveBeenCalled();
+      expect(data.setClientFields).not.toHaveBeenCalled();
+      expect(data.logAuditClientCommentError).toHaveBeenCalledWith(error, 'client-50', 'download-url', jasmine.any(File));
+    });
+
+    it('distinguishes a comment save failure from an upload failure', async () => {
+      const error = { code: 'permission-denied' };
+      data.setClientFields.and.rejectWith(error);
+      await component.addComment();
+      expect(data.logAuditClientCommentError).toHaveBeenCalledWith(error, 'client-50', 'save-comment', jasmine.any(File));
+      expect(component.client.comments).toBeUndefined();
+      expect(component.auditClientCommentAttachmentFile).toBeDefined();
+    });
+  });
+
   describe('fresh audio requirement', () => {
     let data: any;
     let storage: any;
@@ -136,7 +253,7 @@ describe('RegiserPortalComponent', () => {
       data = {
         setClientFields: jasmine.createSpy('setClientFields').and.resolveTo(),
         logAuditVerificationError: jasmine.createSpy('logAuditVerificationError'),
-        uploadAuditAudioBytes: jasmine.createSpy('uploadAuditAudioBytes').and.resolveTo({
+        uploadAuditMediaBytes: jasmine.createSpy('uploadAuditMediaBytes').and.resolveTo({
           ref: { getDownloadURL: async () => 'https://example.com/recovered.m4a' },
         }),
       };
@@ -258,7 +375,7 @@ describe('RegiserPortalComponent', () => {
       expect(component.selectedAuditAudioFile).toBe(file);
       expect(component.auditVerificationSaving).toBeFalse();
       expect(component.auditAudioUploading).toBeFalse();
-      expect(data.uploadAuditAudioBytes).not.toHaveBeenCalled();
+      expect(data.uploadAuditMediaBytes).not.toHaveBeenCalled();
     });
 
     it('distinguishes download URL failure from upload failure', async () => {
@@ -280,7 +397,7 @@ describe('RegiserPortalComponent', () => {
         customData: { serverResponse: '{"error":{"message":"Upload service unavailable"}}' },
       };
       storage.upload.and.rejectWith(error);
-      data.uploadAuditAudioBytes.and.rejectWith(error);
+      data.uploadAuditMediaBytes.and.rejectWith(error);
 
       await component.setClientFieldAgent('agentVerifyingName', 'Audit');
 
@@ -301,7 +418,7 @@ describe('RegiserPortalComponent', () => {
 
       const [path, file, metadata] = storage.upload.calls.mostRecent().args;
       expect(file.type).toBe('audio/mp4');
-      expect(data.uploadAuditAudioBytes).toHaveBeenCalledOnceWith(path, file, metadata);
+      expect(data.uploadAuditMediaBytes).toHaveBeenCalledOnceWith(path, file, metadata);
       const fields = data.setClientFields.calls.mostRecent().args[1];
       expect(fields.agentSubmittedVerification).toBe('true');
       expect(fields.auditConversationAudios[0].url).toBe('https://example.com/recovered.m4a');
