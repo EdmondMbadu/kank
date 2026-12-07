@@ -1767,7 +1767,9 @@
                   {{ employeePaymentPerformanceLocationLabel || "Site" }}
                 </p>
                 <p class="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  Jour sélectionné puis comparaison hebdomadaire.
+                  {{ usesVerifierSitePerformance
+                    ? 'Les deux semaines sont comparées pour ce site.'
+                    : 'Jour sélectionné puis comparaison hebdomadaire.' }}
                 </p>
                 <div class="mt-2">
                   <span

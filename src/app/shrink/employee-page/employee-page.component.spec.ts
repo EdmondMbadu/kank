@@ -3,6 +3,7 @@ import { resolveWeeklyPaymentTargetForDate } from 'src/app/utils/weekly-payment-
 import { computeWeeklyObjectiveAdjustment } from 'src/app/utils/weekly-objective-adjustment.util';
 
 import { EmployeePageComponent } from './employee-page.component';
+import { InvestigationComponent } from 'src/app/components/investigation/investigation.component';
 
 describe('EmployeePageComponent', () => {
   it('updates the open employee page after a payment without waiting for midnight or a point write', async () => {
@@ -557,6 +558,84 @@ describe('EmployeePageComponent', () => {
     (component as any).refreshVerifierTodayPerformance();
     expect(component.todayPerformancePercent).toBe(30);
     expect((calculate.calls.mostRecent().args[2] as Date).getDate()).toBe(28);
+  });
+
+  it('matches investigation for the current assigned site on Sunday, including last week at that same site', () => {
+    const clients = [{ uid: 'client', debtLeft: '100000', paymentDay: 'Tuesday' }];
+    const getClients = jasmine.createSpy('getClients').and.returnValue(of(clients));
+    const component = createComponent({ getClientsOfAUser: getClients });
+    component.employee = { uid: 'verifier', role: 'Vérificateur' };
+    component.givenMonth = 12; component.givenYear = 2026;
+    component.paymentPerformanceDate = '2026-12-06';
+    component.allLocations = [
+      { uid: 'delvaux', firstName: 'Delvaux', dailyReimbursement: { '11-24-2026': '33000', '12-1-2026': '33000' } },
+      { uid: 'barre', firstName: 'Barre', dailyReimbursement: { '11-24-2026': '90000', '12-1-2026': '10000' } },
+    ];
+    (component as any).paymentPerformanceScheduleMonthKey = '2026-12';
+    (component as any).taskForceAttendanceDaysByWeek = {
+      '2026-W48': { '2026-11-28': [{ loc: 'Barre', employees: ['verifier'] }] },
+      '2026-W49': {
+        '2026-11-30': [{ loc: 'Delvaux', employees: ['verifier'] }],
+        '2026-12-05': [{ loc: 'Delvaux', employees: ['verifier'] }],
+        '2026-12-06': [{ loc: 'Barre', employees: ['other-verifier'] }],
+      },
+    };
+    const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    (component as any).time.getDayOfWeek = (key: string) => dayNames[(component as any).time.toDate(key).getDay()];
+    (component as any).data.findClientsWithDebts = (rows: any[]) => rows;
+    (component as any).data.didClientStartThisWeek = () => true;
+    (component as any).compute.computeExpectedPerDate = (rows: any[]) => rows.length * 100000;
+    const scheduleRead = (component as any).performance.getTaskForce = jasmine.createSpy('getTaskForce');
+
+    (component as any).updateEmployeePaymentPerformanceLocation();
+    expect(component.employeePaymentPerformanceLocationLabel).toBe('Delvaux');
+    expect(component.dailyPaymentPerformancePercent).toBe(0);
+    expect(component.previousWeeklyExpectedProgressPercent).toBe(33);
+    expect(component.weeklyExpectedProgressPercent).toBe(33);
+    // The previous-week assignment was Barre: the comparison must still use Delvaux.
+    const investigation = Object.create(InvestigationComponent.prototype) as InvestigationComponent;
+    Object.assign(investigation, {
+      time: (component as any).time, data: (component as any).data, compute: component.compute,
+      locations: component.allLocations, selectedLocationId: 'delvaux', clients,
+      paymentPerformanceDate: component.paymentPerformanceDate, monthNames: (component as any).time.monthFrenchNames,
+    });
+    (investigation as any).updateWeeklyExpectedProgress();
+    expect(component.dailyPaymentPerformancePercent).toBe(investigation.dailyPaymentPerformancePercent);
+    expect(component.previousWeeklyExpectedProgressPercent).toBe(investigation.previousWeeklyExpectedProgressPercent);
+    expect(component.weeklyExpectedProgressPercent).toBe(investigation.weeklyExpectedProgressPercent);
+
+    // Refreshing site totals must reuse the same listener and existing schedule data.
+    component.allLocations[0].dailyReimbursement!['11-24-2026'] = '42000';
+    (component as any).updateEmployeePaymentPerformanceLocation();
+    expect(component.previousWeeklyExpectedProgressPercent).toBe(42);
+    expect(getClients.calls.allArgs()).toEqual([['delvaux']]);
+    expect(scheduleRead).not.toHaveBeenCalled();
+  });
+
+  it('finds a verifier’s site across the month boundary within the same week, without borrowing another week', () => {
+    const component = createComponent();
+    component.employee = { uid: 'verifier', role: 'Vérificateur' };
+    (component as any).taskForceAttendanceDaysByWeek = {
+      '2026-W09': { '2026-02-28': [{ loc: 'Delvaux', employees: ['verifier'] }] },
+      '2026-W10': { '2026-03-03': [{ loc: 'Barre', employees: ['verifier'] }] },
+    };
+    expect((component as any).verifierPaymentLocationForDate('3-1-2026')).toBe('Delvaux');
+    expect((component as any).verifierPaymentLocationForDate('3-2-2026')).toBe('');
+    expect((component as any).verifierPaymentLocationForDate('3-3-2026')).toBe('Barre');
+  });
+
+  it('prefers the exact assigned site after a midweek location change', () => {
+    const component = createComponent();
+    component.employee = { uid: 'verifier', role: 'Vérificateur' };
+    (component as any).taskForceAttendanceDaysByWeek = {
+      '2026-W49': {
+        '2026-12-01': [{ loc: 'Delvaux', employees: ['verifier'] }],
+        '2026-12-04': [{ loc: 'Barre', employees: ['verifier'] }],
+      },
+    };
+    expect((component as any).verifierPaymentLocationForDate('12-2-2026')).toBe('Delvaux');
+    expect((component as any).verifierPaymentLocationForDate('12-4-2026')).toBe('Barre');
+    expect((component as any).verifierPaymentLocationForDate('12-6-2026')).toBe('Barre');
   });
 
   it('discards a delayed verifier calculation after switching employee or month', async () => {

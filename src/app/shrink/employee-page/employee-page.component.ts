@@ -3980,7 +3980,9 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
 
     this.ensurePaymentPerformanceScheduleLoaded();
     const dateKey = this.paymentPerformanceDateKey();
-    const scheduledLocation = this.taskForceLocationsByDateLabel[dateKey]?.[0] || '';
+    const scheduledLocation = this.usesVerifierSitePerformance
+      ? this.verifierPaymentLocationForDate(dateKey)
+      : this.taskForceLocationsByDateLabel[dateKey]?.[0] || '';
     const location = scheduledLocation
       ? this.resolveLocationUserByLabel(scheduledLocation)
       : undefined;
@@ -4018,6 +4020,20 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
         }));
         this.updateEmployeePaymentPerformanceProgress();
       });
+  }
+
+  private verifierPaymentLocationForDate(dateKey: string): string {
+    const date = this.time.toDate(dateKey);
+    const days = this.taskForceAttendanceDaysByWeek[this.isoWeekIdForDate(date)] || {};
+    // A non-working day keeps the latest assignment in its own week. Never borrow a
+    // site from another week or choose another employee's assignment.
+    const { start } = this.getWeekBounds(dateKey);
+    for (const cursor = new Date(date); cursor >= start; cursor.setDate(cursor.getDate() - 1)) {
+      const entries = this.taskForceEntriesFromDayValue(days[this.formatIsoDate(cursor)]);
+      const assignment = entries.find((entry) => entry.employees.includes(this.employee?.uid || ''));
+      if (assignment?.loc.trim()) return assignment.loc.trim();
+    }
+    return '';
   }
 
   private resetEmployeePaymentPerformance(): void {
