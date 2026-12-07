@@ -13,6 +13,6 @@ export function summarizeVerifierPerformance(
   return {
     paidFc,
     expectedFc,
-    percent: expectedFc > 0 ? Math.round((paidFc / expectedFc) * 10000) / 100 : null,
+    percent: expectedFc > 0 ? (paidFc / expectedFc) * 100 : null,
   };
 }

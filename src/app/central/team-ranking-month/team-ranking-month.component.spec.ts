@@ -703,7 +703,8 @@ describe('TeamRankingMonthComponent', () => {
     const ownPage = Object.create(EmployeePageComponent.prototype) as EmployeePageComponent;
     ownPage.employee = verifier;
     ownPage.investigationMonthlyPerformanceWeeks = weeks as any;
-    expect(ownPage.currentPerformancePercent).toBe(33.64);
+    expect(ownPage.currentPerformancePercent).toBe(370000 / 1100000 * 100);
+    expect(ownPage.currentPerformanceDisplayPercent).toBe(34);
     expect(component.employeePerformancePercent(verifier)).toBe(91);
     expect(component.currentPerformancePercent).toBe(62.5);
   });

@@ -5,7 +5,7 @@ describe('summarizeVerifierPerformance', () => {
     expect(summarizeVerifierPerformance([
       { paidFc: 300000, expectedFc: 1000000 },
       { paidFc: 70000, expectedFc: 100000 },
-    ])).toEqual({ paidFc: 370000, expectedFc: 1100000, percent: 33.64 });
+    ])).toEqual({ paidFc: 370000, expectedFc: 1100000, percent: 370000 / 1100000 * 100 });
   });
 
   it('combines raw amounts before rounding or capping individual percentages', () => {

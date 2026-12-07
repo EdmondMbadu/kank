@@ -148,7 +148,7 @@
                           <strong class="ml-1" [ngStyle]="{ color: perfColor }">
                             <ng-container *ngIf="!amountPerformanceLoading; else headerPerformanceLoading">
                               <ng-container *ngIf="currentPerformancePercent !== null; else headerPerformanceUnavailable">
-                                {{ currentPerformanceDisplayPercent | number : (usesVerifierSitePerformance ? "1.0-2" : "1.0-0") }}%
+                                {{ currentPerformanceDisplayPercent | number : "1.0-0" }}%
                               </ng-container>
                             </ng-container>
                           </strong>
@@ -556,7 +556,7 @@
                         >
                           <ng-container *ngIf="!amountPerformanceLoading; else ringPerformanceLoading">
                             <ng-container *ngIf="currentPerformancePercent !== null; else ringPerformanceUnavailable">
-                              {{ currentPerformanceDisplayPercent | number : (usesVerifierSitePerformance ? "1.0-2" : "1.0-0") }}%
+                              {{ currentPerformanceDisplayPercent | number : "1.0-0" }}%
                             </ng-container>
                           </ng-container>
                         </div>
@@ -3579,9 +3579,9 @@
                     {{ performanceLabel }}
                   </th>
                   <td class="px-6 py-4">
-                    {{ todayPerformancePercent === null ? '—' : (todayPerformancePercent | number:(usesVerifierSitePerformance ? '1.0-2' : '1.0-1')) + '%' }}
+                    {{ todayPerformancePercent === null ? '—' : (todayPerformancePercent | number:(usesVerifierSitePerformance ? '1.0-0' : '1.0-1')) + '%' }}
                   </td>
-                  <td class="px-6 py-4">{{ currentPerformancePercent === null ? '—' : (currentPerformancePercent | number:(usesVerifierSitePerformance ? '1.0-2' : '1.0-1')) + '%' }}</td>
+                  <td class="px-6 py-4">{{ currentPerformancePercent === null ? '—' : (currentPerformancePercent | number:(usesVerifierSitePerformance ? '1.0-0' : '1.0-1')) + '%' }}</td>
                 </tr>
               </tbody>
               <tfoot *ngIf="isAdminUi">
@@ -3622,7 +3622,7 @@
                 <p class="text-sm font-semibold text-slate-600 dark:text-slate-300">
                   {{ usesVerifierSitePerformance ? 'Performance des sites :' : 'Moyenne actuelle :' }}
                   {{ usesVerifierSitePerformance
-                    ? (currentPerformancePercent === null ? '—' : (currentPerformancePercent | number:'1.0-2') + '%')
+                    ? (currentPerformanceDisplayPercent === null ? '—' : (currentPerformanceDisplayPercent | number:'1.0-0') + '%')
                     : (investigationMonthlyPerformancePercent | number:'1.0-0') + '%' }}
                 </p>
                 <button
@@ -3790,7 +3790,7 @@
         <div class="rounded-xl border border-slate-200 p-3 text-center dark:border-slate-700">
           <p class="text-2xl font-black">
             {{ usesVerifierSitePerformance
-              ? (currentPerformancePercent === null ? '—' : (currentPerformancePercent | number:'1.0-2') + '%')
+              ? (currentPerformanceDisplayPercent === null ? '—' : (currentPerformanceDisplayPercent | number:'1.0-0') + '%')
               : (investigationMonthlyPerformancePercent | number:'1.0-0') + '%' }}
           </p>
           <p class="text-[11px] font-black uppercase tracking-wide text-slate-500">

@@ -442,6 +442,19 @@ describe('EmployeePageComponent', () => {
     ];
   }
 
+  it('rounds only the final verifier label to the nearest integer without double rounding', () => {
+    const component = createComponent();
+    component.employee = { uid: 'verifier', role: 'Vérificateur' };
+    for (const [paidFc, displayedPercent] of [[129200, 13], [124900, 12], [124999, 12], [125000, 13]]) {
+      component.investigationMonthlyPerformanceWeeks = [{
+        ...verifierWeeks()[0], paidFc, expectedFc: 1000000,
+      }];
+      expect(component.currentPerformancePercent).toBe(paidFc / 1000000 * 100);
+      expect(component.currentPerformanceDisplayPercent).toBe(displayedPercent);
+      expect(component.currentPerformanceVisualPercent).toBe(paidFc / 1000000 * 100);
+    }
+  });
+
   it('shows the verifier’s weighted result and saved history in both views without amount queries', async () => {
     const component = createComponent({ isAdmninistrator: true });
     const savedMonth = { month: 3, year: 2026, percent: 50, updatedAt: '', weeks: verifierWeeks() };
@@ -456,11 +469,12 @@ describe('EmployeePageComponent', () => {
       component.setViewAsMode(view);
       component.publishedEmployeePerformanceMode = 'amount';
       expect(component.isAmountPerformanceMode).toBeFalse();
-      expect(component.currentPerformancePercent).toBe(33.64);
-      expect(component.currentPerformanceDisplayPercent).toBe(33.64);
-      expect(component.currentPerformanceVisualPercent).toBe(33.64);
-      expect(component.recentPerformanceNumbers).toEqual([33.64]);
-      expect(component.graphPerformance.data[0].y).toEqual([33.64]);
+      const precisePercent = 370000 / 1100000 * 100;
+      expect(component.currentPerformancePercent).toBe(precisePercent);
+      expect(component.currentPerformanceDisplayPercent).toBe(34);
+      expect(component.currentPerformanceVisualPercent).toBe(precisePercent);
+      expect(component.recentPerformanceNumbers).toEqual([precisePercent]);
+      expect(component.graphPerformance.data[0].y).toEqual([precisePercent]);
     }
     component.setPerformanceRange('MAX');
     expect(load).not.toHaveBeenCalled();
@@ -502,9 +516,10 @@ describe('EmployeePageComponent', () => {
     expect(getClients.calls.allArgs()).toEqual([['a'], ['b']]);
     first.next([]); second.next([]);
     await pending;
-    expect(component.currentPerformancePercent).toBe(33.64);
-    expect(component.verifierPerformanceSummary).toEqual({ paidFc: 370000, expectedFc: 1100000, percent: 33.64 });
-    expect(component.employee.investigationPerformanceMonthly?.['3-2026'].percent).toBe(33.64);
+    const precisePercent = 370000 / 1100000 * 100;
+    expect(component.currentPerformancePercent).toBe(precisePercent);
+    expect(component.verifierPerformanceSummary).toEqual({ paidFc: 370000, expectedFc: 1100000, percent: precisePercent });
+    expect(component.employee.investigationPerformanceMonthly?.['3-2026'].percent).toBe(precisePercent);
     expect(component.employee.performancePercentageMonth).toBe('91');
     expect(save).toHaveBeenCalledTimes(1);
     expect(save.calls.mostRecent().args[1]).toBe('investigationPerformanceMonthly');

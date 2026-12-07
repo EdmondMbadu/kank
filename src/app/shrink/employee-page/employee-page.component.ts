@@ -2759,7 +2759,10 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
   }
 
   get currentPerformanceDisplayPercent(): number | null {
-    if (this.usesVerifierSitePerformance) return this.currentPerformancePercent;
+    if (this.usesVerifierSitePerformance) {
+      const percent = this.currentPerformancePercent;
+      return percent === null ? null : Math.round(percent);
+    }
     return performancePercentForDisplay(this.currentPerformancePercent);
   }
 
@@ -5577,7 +5580,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
       this.formatMonthYearLabel(point.key)
     );
     this.performanceGraphValues = this.recentPerformanceNumbers.map((value) =>
-      Number.isFinite(value) ? Math.round(value * 100) / 100 : 0
+      Number.isFinite(value) ? (this.usesVerifierSitePerformance ? value : Math.round(value * 100) / 100) : 0
     );
 
     if (this.isAmountPerformanceMode) {
@@ -5623,6 +5626,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
             x: this.performanceGraphLabels,
             y: this.performanceGraphValues,
             type: 'bar',
+            ...(this.usesVerifierSitePerformance ? { hovertemplate: '<b>%{y:.0f}%</b><extra></extra>' } : {}),
             marker: {
               color: barColors,
               line: { color: barColors, width: 1 },
@@ -5722,7 +5726,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
             categoryarray: categoryLabels,
           }
         : undefined,
-      yaxis: { ticksuffix: '%', rangemode: 'tozero' },
+      yaxis: { ticksuffix: '%', rangemode: 'tozero', ...(this.usesVerifierSitePerformance ? { tickformat: '.0f' } : {}) },
     };
   }
 
@@ -5956,7 +5960,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
         weekId: assignment.weekId,
         weekLabel: this.formatAssignmentWeekLabel(range.start, range.end),
         locationName: location.firstName || location.email || assignment.locationName,
-        percent: Math.round((isVerifier ? percent : Math.min(100, percent)) * 100) / 100,
+        percent: isVerifier ? percent : Math.round(Math.min(100, percent) * 100) / 100,
         paidFc,
         expectedFc,
         daysIncluded,
@@ -5986,7 +5990,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
     this.applyInvestigationMonthlyPerformance({
       month,
       year,
-      percent: Math.round(percent * 100) / 100,
+      percent: isVerifier ? percent : Math.round(percent * 100) / 100,
       updatedAt: new Date().toISOString(),
       weeks,
     });
