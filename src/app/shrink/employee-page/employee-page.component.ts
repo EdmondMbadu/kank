@@ -61,6 +61,7 @@ import { defaultPayrollPeriod, employeeForPayrollPeriod, parsePayrollPeriod, pay
 import { buildEmployeePaymentSummary, EmployeePaymentSummary } from '../employee-payment-dialog/employee-payment-summary';
 import { buildEmployeeBonusSummary, EmployeeBonusSummary } from '../employee-payment-dialog/employee-bonus-summary';
 import { buildTeamMonthlyPerformanceSeries } from 'src/app/utils/team-monthly-performance.util';
+import { summarizeVerifierPerformance } from 'src/app/utils/verifier-performance.util';
 import { pointBusinessDay, pointPerformanceDays, summarizeTeamPoints } from 'src/app/utils/point-performance.util';
 import {
   attendanceFileFingerprint,
@@ -679,6 +680,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
   employeePaymentPerformanceClients: Client[] = [];
   investigationMonthlyPerformancePercent = 0;
   investigationMonthlyPerformanceWeeks: InvestigationPerformanceWeek[] = [];
+  private verifierTodayPerformancePercent: number | null = null;
   showInvestigationPerformanceExplanation = false;
   private investigationMonthlyPerformanceRequestId = 0;
   private weeklyTargetSub?: Subscription;
@@ -2726,6 +2728,9 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
   }
 
   get currentPerformancePercent(): number | null {
+    if (this.usesVerifierSitePerformance) {
+      return this.verifierPerformanceSummary.percent;
+    }
     const raw = String(this.performancePercentageMonth ?? '').trim();
     const legacyValue = raw ? Number(raw) : NaN;
     const legacyPercent = Number.isFinite(legacyValue) ? legacyValue : null;
@@ -2740,6 +2745,9 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
   }
 
   get currentPerformanceVisualPercent(): number {
+    if (this.usesVerifierSitePerformance) {
+      return this.clampPerformancePercent(this.currentPerformancePercent);
+    }
     if (this.isAmountPerformanceMode) {
       const amountPercent = this.amountPerformanceSummary?.percent;
       if (amountPercent !== null && amountPercent !== undefined) {
@@ -2751,7 +2759,21 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
   }
 
   get currentPerformanceDisplayPercent(): number | null {
+    if (this.usesVerifierSitePerformance) return this.currentPerformancePercent;
     return performancePercentForDisplay(this.currentPerformancePercent);
+  }
+
+  get usesVerifierSitePerformance(): boolean {
+    return this.normalizeInvestigationRoleName(this.employee?.role) === 'verificateur';
+  }
+
+  get verifierPerformanceSummary() {
+    return summarizeVerifierPerformance(this.investigationMonthlyPerformanceWeeks);
+  }
+
+  get performanceLabel(): string {
+    return this.usesVerifierSitePerformance ? 'Performance des sites affectés'
+      : this.isAmountPerformanceMode ? 'Performance actuelle' : 'Performance habituelle';
   }
 
   get hasCollectionWithoutTarget(): boolean {
@@ -2772,6 +2794,9 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
   }
 
   get todayPerformancePercent(): number | null {
+    if (this.usesVerifierSitePerformance) {
+      return this.verifierTodayPerformancePercent;
+    }
     if (this.isAmountPerformanceMode) return this.todayAmountPerformance?.percent ?? null;
     const raw = String(this.employee?.performancePercantage ?? '').trim();
     return raw && Number.isFinite(Number(raw)) ? Number(raw) : null;
@@ -2818,7 +2843,8 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
     const effectiveMode = this.isAdminUi
       ? this.performanceMetricMode
       : this.publishedEmployeePerformanceMode;
-    return effectiveMode === 'amount';
+    // Verifiers track assigned sites separately; their own payment records are not their workload.
+    return effectiveMode === 'amount' && !this.usesVerifierSitePerformance;
   }
 
   get amountPerformanceScopeLabel(): string {
@@ -4696,6 +4722,11 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
 
         const employeeChanged = this.employee?.uid !== selectedEmployee.uid;
         this.employee = selectedEmployee;
+        if (this.usesVerifierSitePerformance) {
+          this.amountPerformanceLoading = false;
+          this.stopLiveAmountPerformance();
+          this.verifierTodayPerformancePercent = null;
+        }
         if (employeeChanged) {
           this.monthlyDayTotalsLoadedKey = '';
         }
@@ -5024,9 +5055,11 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
   private applyStoredInvestigationMonthlyPerformance(): boolean {
     const key = this.performanceMonthKey(this.givenMonth, this.givenYear);
     const monthly = this.employee?.investigationPerformanceMonthly?.[key];
-    const percent = Number(monthly?.percent);
+    const percent = this.usesVerifierSitePerformance
+      ? summarizeVerifierPerformance(monthly?.weeks || []).percent
+      : Number(monthly?.percent);
 
-    if (!monthly || !Number.isFinite(percent)) {
+    if (!monthly || percent === null || !Number.isFinite(percent)) {
       this.investigationMonthlyPerformancePercent = 0;
       this.investigationMonthlyPerformanceWeeks = [];
       return false;
@@ -5043,6 +5076,11 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
     if (this.usesInvestigationPaymentPerformance) {
       const history = this.employee?.investigationPerformanceMonthly || {};
       const sortedEntries = Object.entries(history)
+        .map(([key, value]): [string, InvestigationPerformanceMonth] => [key,
+          this.usesVerifierSitePerformance
+            ? { ...value, percent: summarizeVerifierPerformance(value.weeks || []).percent ?? NaN }
+            : value,
+        ])
         .filter(([, value]) => Number.isFinite(Number(value?.percent)))
         .sort(([keyA], [keyB]) => {
           const [monthA, yearA] = keyA.split('-').map(Number);
@@ -5661,7 +5699,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
   private createPerformanceLayout(categoryLabels: string[] = []) {
     const amountMode = this.isAmountPerformanceMode;
     return {
-      title: amountMode
+      title: this.usesVerifierSitePerformance ? 'Performance des sites affectés par mois' : amountMode
         ? 'Performance actuelle par mois'
         : 'Performance % par mois',
       barmode: 'stack',
@@ -5862,7 +5900,12 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
     }
 
     const requestId = ++this.investigationMonthlyPerformanceRequestId;
+    const employeeUid = this.employee.uid;
+    const isVerifier = this.usesVerifierSitePerformance;
+    const requestIsCurrent = () => requestId === this.investigationMonthlyPerformanceRequestId &&
+      employeeUid === this.employee?.uid && month === this.givenMonth && year === this.givenYear;
     const assignments = this.investigationMonthlyAssignments(month, year);
+    this.verifierTodayPerformancePercent = null;
 
     if (!assignments.length) {
       this.investigationMonthlyPerformancePercent = 0;
@@ -5874,17 +5917,16 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const weeks: InvestigationPerformanceWeek[] = [];
-
-    for (const assignment of assignments) {
+    // Start independent site reads together. The existing promise cache deduplicates repeat sites.
+    const assignmentWeeks = await Promise.all(assignments.map(async (assignment) => {
       const location = this.resolveLocationUserByLabel(assignment.locationName);
       if (!location?.uid) {
-        continue;
+        return null;
       }
 
       const clients = await this.loadInvestigationPerformanceClients(location);
-      if (requestId !== this.investigationMonthlyPerformanceRequestId) {
-        return;
+      if (!requestIsCurrent()) {
+        return null;
       }
 
       const range = this.assignmentPerformanceRange(
@@ -5894,7 +5936,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
       );
 
       if (!range || range.start > range.end) {
-        continue;
+        return null;
       }
 
       const { paidFc, expectedFc, daysIncluded } =
@@ -5905,24 +5947,29 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
           range.end
         );
 
-      if (expectedFc <= 0) {
-        continue;
+      if (expectedFc <= 0 && (!isVerifier || paidFc <= 0)) {
+        return null;
       }
 
-      const percent = Math.min(100, (paidFc / expectedFc) * 100);
-      weeks.push({
+      const percent = expectedFc > 0 ? (paidFc / expectedFc) * 100 : 0;
+      return {
         weekId: assignment.weekId,
         weekLabel: this.formatAssignmentWeekLabel(range.start, range.end),
         locationName: location.firstName || location.email || assignment.locationName,
-        percent: Math.round(percent * 100) / 100,
+        percent: Math.round((isVerifier ? percent : Math.min(100, percent)) * 100) / 100,
         paidFc,
         expectedFc,
         daysIncluded,
         currentWeek: range.currentWeek,
-      });
-    }
+      };
+    }));
+    if (!requestIsCurrent()) return;
+    const weeks = assignmentWeeks.filter((week): week is InvestigationPerformanceWeek => week !== null);
+    if (isVerifier) this.refreshVerifierTodayPerformance();
 
-    const percent = weeks.length
+    const percent = isVerifier
+      ? summarizeVerifierPerformance(weeks).percent ?? 0
+      : weeks.length
       ? weeks.reduce((sum, week) => sum + week.percent, 0) / weeks.length
       : 0;
 
@@ -5949,6 +5996,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
     this.investigationMonthlyPerformanceRequestId += 1;
     this.investigationMonthlyPerformancePercent = 0;
     this.investigationMonthlyPerformanceWeeks = [];
+    this.verifierTodayPerformancePercent = null;
     this.lastSavedInvestigationPerformanceSignature = '';
     this.updatePerformanceGraphics(
       this.rangeValueFromPerformanceKey(this.performanceActiveRange)
@@ -6046,7 +6094,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
       return [];
     }
 
-    const today = new Date();
+    const today = this.usesVerifierSitePerformance ? amountPerformanceBusinessDate() : new Date();
     today.setHours(0, 0, 0, 0);
     const assignments = new Map<
       string,
@@ -6103,7 +6151,7 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
     const { start, end } = this.getWeekBounds(this.formatDateKey(anchorDate));
     const monthStart = new Date(year, month - 1, 1);
     const monthEnd = new Date(year, month, 0);
-    const today = new Date();
+    const today = this.usesVerifierSitePerformance ? amountPerformanceBusinessDate() : new Date();
     today.setHours(0, 0, 0, 0);
 
     const scopedStart = new Date(
@@ -6182,6 +6230,23 @@ export class EmployeePageComponent implements OnInit, OnDestroy {
     }
 
     return { paidFc, expectedFc, daysIncluded };
+  }
+
+  private refreshVerifierTodayPerformance(): void {
+    // Use the same cached site data as the month calculation, never another Firestore read.
+    const date = amountPerformanceBusinessDate();
+    const dateKey = this.formatDateKey(date);
+    const totals: Array<{ paidFc: number; expectedFc: number }> = [];
+    for (const label of this.taskForceLocationsByDateLabel[dateKey] || []) {
+      const location = this.resolveLocationUserByLabel(label);
+      const clients = location?.uid && this.investigationPerformanceClientsCache.get(location.uid);
+      if (!location || !clients) {
+        this.verifierTodayPerformancePercent = null;
+        return;
+      }
+      totals.push(this.computeLocationPerformanceForDateRange(location, clients, date, date));
+    }
+    this.verifierTodayPerformancePercent = summarizeVerifierPerformance(totals).percent;
   }
 
   private formatAssignmentWeekLabel(start: Date, end: Date): string {

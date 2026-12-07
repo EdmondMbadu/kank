@@ -403,11 +403,11 @@ describe('EmployeePageComponent', () => {
     expect(component.currentPerformanceVisualPercent).toBe(64.5);
   });
 
-  it('applies amount performance to every role when selected', async () => {
+  it('keeps other roles on their existing amount formula', async () => {
     const component = createComponent({ isAdmninistrator: true });
     component.employee = {
-      uid: 'verifier-1',
-      role: 'Vérificateur',
+      uid: 'intern-1',
+      role: 'Stagiaire Polyvalent',
     };
     component.performancePercentageMonth = '46';
     component.amountPerformanceSummary = {
@@ -431,6 +431,159 @@ describe('EmployeePageComponent', () => {
     expect(component.currentPerformanceVisualPercent).toBe(91);
     expect(loadSpy).toHaveBeenCalled();
     expect(historySpy).toHaveBeenCalled();
+  });
+
+  function verifierWeeks() {
+    return [
+      { weekId: '2026-W10', weekLabel: '2–8 mars', locationName: 'A', percent: 30,
+        paidFc: 300000, expectedFc: 1000000, daysIncluded: 7, currentWeek: false },
+      { weekId: '2026-W11', weekLabel: '9–15 mars', locationName: 'B', percent: 70,
+        paidFc: 70000, expectedFc: 100000, daysIncluded: 7, currentWeek: false },
+    ];
+  }
+
+  it('shows the verifier’s weighted result and saved history in both views without amount queries', async () => {
+    const component = createComponent({ isAdmninistrator: true });
+    const savedMonth = { month: 3, year: 2026, percent: 50, updatedAt: '', weeks: verifierWeeks() };
+    component.employee = { uid: 'verifier', role: 'Vérificateur', investigationPerformanceMonthly: { '3-2026': savedMonth } };
+    component.givenMonth = 3; component.givenYear = 2026;
+    const load = spyOn<any>(component, 'loadAmountPerformancePreview');
+    const history = spyOn<any>(component, 'loadHistoricalAmountPerformance');
+    expect((component as any).applyStoredInvestigationMonthlyPerformance()).toBeTrue();
+
+    await component.setPerformanceMetricMode('amount');
+    for (const view of ['admin', 'employee'] as const) {
+      component.setViewAsMode(view);
+      component.publishedEmployeePerformanceMode = 'amount';
+      expect(component.isAmountPerformanceMode).toBeFalse();
+      expect(component.currentPerformancePercent).toBe(33.64);
+      expect(component.currentPerformanceDisplayPercent).toBe(33.64);
+      expect(component.currentPerformanceVisualPercent).toBe(33.64);
+      expect(component.recentPerformanceNumbers).toEqual([33.64]);
+      expect(component.graphPerformance.data[0].y).toEqual([33.64]);
+    }
+    component.setPerformanceRange('MAX');
+    expect(load).not.toHaveBeenCalled();
+    expect(history).not.toHaveBeenCalled();
+    // Old stored averages are corrected in memory without rewriting historical months.
+    expect(savedMonth.percent).toBe(50);
+  });
+
+  it('does not show individual amount results or a false zero for a verifier without site targets', () => {
+    const component = createComponent();
+    component.employee = { uid: 'verifier', role: ' Vérificateur ' };
+    component.publishedEmployeePerformanceMode = 'amount';
+    component.amountPerformanceSummary = { percent: 91, visualPercent: 91 } as any;
+    expect(component.currentPerformancePercent).toBeNull();
+    expect(component.currentPerformanceVisualPercent).toBe(0);
+    expect(component.todayPerformancePercent).toBeNull();
+  });
+
+  it('loads independent verifier sites concurrently, reuses repeated sites, and saves only changed totals', async () => {
+    const first = new Subject<any[]>(), second = new Subject<any[]>();
+    const getClients = jasmine.createSpy('getClients').and.callFake((uid: string) => uid === 'a' ? first : second);
+    const component = createComponent({ getClientsOfAUser: getClients });
+    component.employee = { uid: 'verifier', role: 'Vérificateur', performancePercentageMonth: '91' };
+    component.givenMonth = 3; component.givenYear = 2026;
+    component.allLocations = [{ uid: 'a', firstName: 'A' }, { uid: 'b', firstName: 'B' }];
+    (component as any).taskForceAttendanceDaysByWeek = {
+      '2026-W10': { '2026-03-02': [{ loc: 'A', employees: ['verifier'] }] },
+      '2026-W11': { '2026-03-09': [{ loc: 'A', employees: ['verifier'] }] },
+      '2026-W12': { '2026-03-16': [{ loc: 'B', employees: ['verifier'] }] },
+    };
+    spyOn<any>(component, 'isTaskForceAttendanceScheduleReady').and.returnValue(true);
+    spyOn<any>(component, 'computeLocationPerformanceForDateRange').and.callFake((site: any) =>
+      site.uid === 'a' ? { paidFc: 150000, expectedFc: 500000, daysIncluded: 7 }
+        : { paidFc: 70000, expectedFc: 100000, daysIncluded: 7 });
+    spyOn(component, 'updatePerformanceGraphics');
+    const save = (component as any).data.updateEmployeeField = jasmine.createSpy('save').and.resolveTo();
+    const pending = (component as any).recomputeInvestigationMonthlyPerformance();
+    // Both distinct reads start before either response arrives, even with A assigned twice.
+    expect(getClients.calls.allArgs()).toEqual([['a'], ['b']]);
+    first.next([]); second.next([]);
+    await pending;
+    expect(component.currentPerformancePercent).toBe(33.64);
+    expect(component.verifierPerformanceSummary).toEqual({ paidFc: 370000, expectedFc: 1100000, percent: 33.64 });
+    expect(component.employee.investigationPerformanceMonthly?.['3-2026'].percent).toBe(33.64);
+    expect(component.employee.performancePercentageMonth).toBe('91');
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.calls.mostRecent().args[1]).toBe('investigationPerformanceMonthly');
+    await (component as any).recomputeInvestigationMonthlyPerformance();
+    expect(getClients).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses Kinshasa’s date for assignment eligibility and the current week cutoff', () => {
+    jasmine.clock().mockDate(new Date('2026-03-29T23:30:00Z')); // Already Monday in Kinshasa.
+    const component = createComponent();
+    component.employee = { uid: 'verifier', role: 'Vérificateur' };
+    (component as any).taskForceAttendanceDaysByWeek = {
+      '2026-W14': {
+        '2026-03-30': [{ loc: 'A', employees: ['verifier'] }],
+        '2026-03-31': [{ loc: 'B', employees: ['verifier'] }],
+      },
+    };
+    const assignments = (component as any).investigationMonthlyAssignments(3, 2026);
+    expect(assignments.map((row: any) => row.locationName)).toEqual(['A']);
+    const range = (component as any).assignmentPerformanceRange(assignments[0].anchorDate, 3, 2026);
+    expect(range.start.getDate()).toBe(30);
+    expect(range.end.getDate()).toBe(30);
+  });
+
+  it('uses cached assigned-site amounts for today rather than a different selected payment date', () => {
+    jasmine.clock().mockDate(new Date('2026-03-27T23:30:00Z'));
+    const component = createComponent();
+    component.employee = { uid: 'verifier', role: 'Vérificateur' };
+    component.paymentPerformanceDate = '2026-03-16';
+    component.allLocations = [{ uid: 'a', firstName: 'A' }];
+    (component as any).taskForceLocationsByDateLabel = { '3-28-2026': ['A'] };
+    (component as any).investigationPerformanceClientsCache.set('a', []);
+    const calculate = spyOn<any>(component, 'computeLocationPerformanceForDateRange').and.returnValue({ paidFc: 300000, expectedFc: 1000000 });
+    (component as any).refreshVerifierTodayPerformance();
+    expect(component.todayPerformancePercent).toBe(30);
+    expect((calculate.calls.mostRecent().args[2] as Date).getDate()).toBe(28);
+  });
+
+  it('discards a delayed verifier calculation after switching employee or month', async () => {
+    for (const selection of ['employee', 'month']) {
+      const clients = new Subject<any[]>();
+      const component = createComponent({ getClientsOfAUser: () => clients });
+      component.employee = { uid: 'verifier', role: 'Vérificateur' };
+      component.givenMonth = 3; component.givenYear = 2026;
+      component.allLocations = [{ uid: 'a', firstName: 'A' }];
+      (component as any).taskForceAttendanceDaysByWeek = {
+        '2026-W10': { '2026-03-02': [{ loc: 'A', employees: ['verifier'] }] },
+      };
+      spyOn<any>(component, 'isTaskForceAttendanceScheduleReady').and.returnValue(true);
+      const save = (component as any).data.updateEmployeeField = jasmine.createSpy('save');
+      const pending = (component as any).recomputeInvestigationMonthlyPerformance();
+      if (selection === 'employee') component.employee = { uid: 'other', role: 'Vérificateur' };
+      else component.givenMonth = 4;
+      clients.next([]);
+      await pending;
+      expect(component.currentPerformancePercent).toBeNull();
+      expect(component.employee.investigationPerformanceMonthly).toBeUndefined();
+      expect(save).not.toHaveBeenCalled();
+    }
+  });
+
+  it('preserves the equal-week average for interns', async () => {
+    const component = createComponent({ getClientsOfAUser: () => of([]) });
+    component.employee = { uid: 'intern', role: 'Stagiaire Polyvalent' };
+    component.givenMonth = 3; component.givenYear = 2026;
+    component.allLocations = [{ uid: 'a', firstName: 'A' }, { uid: 'b', firstName: 'B' }];
+    (component as any).taskForceAttendanceDaysByWeek = {
+      '2026-W10': { '2026-03-02': [{ loc: 'A', employees: ['intern'] }] },
+      '2026-W11': { '2026-03-09': [{ loc: 'B', employees: ['intern'] }] },
+    };
+    spyOn<any>(component, 'isTaskForceAttendanceScheduleReady').and.returnValue(true);
+    spyOn<any>(component, 'computeLocationPerformanceForDateRange').and.callFake((site: any) =>
+      site.uid === 'a' ? { paidFc: 300000, expectedFc: 1000000, daysIncluded: 7 }
+        : { paidFc: 70000, expectedFc: 100000, daysIncluded: 7 });
+    (component as any).data.updateEmployeeField = jasmine.createSpy('save').and.resolveTo();
+    await (component as any).recomputeInvestigationMonthlyPerformance();
+    expect(component.investigationMonthlyPerformancePercent).toBe(50);
+    expect(component.employee.investigationPerformanceMonthly?.['3-2026'].percent).toBe(50);
   });
 
   it('shows unavailable instead of a different formula when global amount data is missing', () => {

@@ -148,7 +148,7 @@
                           <strong class="ml-1" [ngStyle]="{ color: perfColor }">
                             <ng-container *ngIf="!amountPerformanceLoading; else headerPerformanceLoading">
                               <ng-container *ngIf="currentPerformancePercent !== null; else headerPerformanceUnavailable">
-                                {{ currentPerformanceDisplayPercent | number : "1.0-0" }}%
+                                {{ currentPerformanceDisplayPercent | number : (usesVerifierSitePerformance ? "1.0-2" : "1.0-0") }}%
                               </ng-container>
                             </ng-container>
                           </strong>
@@ -556,7 +556,7 @@
                         >
                           <ng-container *ngIf="!amountPerformanceLoading; else ringPerformanceLoading">
                             <ng-container *ngIf="currentPerformancePercent !== null; else ringPerformanceUnavailable">
-                              {{ currentPerformanceDisplayPercent | number : "1.0-0" }}%
+                              {{ currentPerformanceDisplayPercent | number : (usesVerifierSitePerformance ? "1.0-2" : "1.0-0") }}%
                             </ng-container>
                           </ng-container>
                         </div>
@@ -577,7 +577,7 @@
                           [ngStyle]="{ background: colorForPerf(avgPerf) }"
                         ></span>
                         <span class="text-slate-500 dark:text-slate-400">
-                          {{ isAmountPerformanceMode ? "Performance actuelle" : "Performance habituelle" }}
+                          {{ performanceLabel }}
                         </span>
                       </div>
                     </div>
@@ -3552,7 +3552,7 @@
                 </tr>
               </thead>
               <tbody>
-                <tr *ngIf="!isAmountPerformanceMode" class="bg-white/80 dark:bg-slate-900/70">
+                <tr *ngIf="!isAmountPerformanceMode && !usesVerifierSitePerformance" class="bg-white/80 dark:bg-slate-900/70">
                   <th
                     scope="row"
                     class="px-6 py-4 font-medium text-slate-900 whitespace-nowrap dark:text-white"
@@ -3576,12 +3576,12 @@
                     scope="row"
                     class="px-6 py-4 font-medium text-slate-900 whitespace-nowrap dark:text-white"
                   >
-                    Performance {{ isAmountPerformanceMode ? 'actuelle' : 'habituelle' }}
+                    {{ performanceLabel }}
                   </th>
                   <td class="px-6 py-4">
-                    {{ todayPerformancePercent === null ? '—' : (todayPerformancePercent | number:'1.0-1') + '%' }}
+                    {{ todayPerformancePercent === null ? '—' : (todayPerformancePercent | number:(usesVerifierSitePerformance ? '1.0-2' : '1.0-1')) + '%' }}
                   </td>
-                  <td class="px-6 py-4">{{ currentPerformancePercent === null ? '—' : (currentPerformancePercent | number:'1.0-1') + '%' }}</td>
+                  <td class="px-6 py-4">{{ currentPerformancePercent === null ? '—' : (currentPerformancePercent | number:(usesVerifierSitePerformance ? '1.0-2' : '1.0-1')) + '%' }}</td>
                 </tr>
               </tbody>
               <tfoot *ngIf="isAdminUi">
@@ -3620,8 +3620,10 @@
                 class="-mt-3 mb-4 flex flex-col items-center gap-2 px-4 text-center"
               >
                 <p class="text-sm font-semibold text-slate-600 dark:text-slate-300">
-                  Moyenne actuelle :
-                  {{ investigationMonthlyPerformancePercent | number : "1.0-0" }}%
+                  {{ usesVerifierSitePerformance ? 'Performance des sites :' : 'Moyenne actuelle :' }}
+                  {{ usesVerifierSitePerformance
+                    ? (currentPerformancePercent === null ? '—' : (currentPerformancePercent | number:'1.0-2') + '%')
+                    : (investigationMonthlyPerformancePercent | number:'1.0-0') + '%' }}
                 </p>
                 <button
                   type="button"
@@ -3776,16 +3778,27 @@
 
     <div class="space-y-4 p-5">
       <div class="rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm font-semibold text-indigo-900 dark:border-indigo-900/50 dark:bg-indigo-950/30 dark:text-indigo-100">
-        Chaque semaine planifiée compte une fois. On calcule la performance du site affecté, puis on fait la moyenne des pourcentages. Les semaines futures ne sont pas incluses. La semaine en cours utilise seulement les jours déjà arrivés.
+        <ng-container *ngIf="usesVerifierSitePerformance; else investigationAverageExplanation">
+          On additionne les montants encaissés et les objectifs des sites affectés, puis on calcule : total encaissé ÷ total attendu × 100. Un site avec un objectif plus élevé pèse davantage. Les semaines futures ne sont pas incluses. La semaine en cours utilise seulement les jours déjà arrivés, selon la date de Kinshasa.
+        </ng-container>
+        <ng-template #investigationAverageExplanation>
+          Chaque semaine planifiée compte une fois. On calcule la performance du site affecté, puis on fait la moyenne des pourcentages. Les semaines futures ne sont pas incluses. La semaine en cours utilise seulement les jours déjà arrivés.
+        </ng-template>
       </div>
 
       <div class="grid gap-3 sm:grid-cols-3">
         <div class="rounded-xl border border-slate-200 p-3 text-center dark:border-slate-700">
           <p class="text-2xl font-black">
-            {{ investigationMonthlyPerformancePercent | number : "1.0-0" }}%
+            {{ usesVerifierSitePerformance
+              ? (currentPerformancePercent === null ? '—' : (currentPerformancePercent | number:'1.0-2') + '%')
+              : (investigationMonthlyPerformancePercent | number:'1.0-0') + '%' }}
           </p>
           <p class="text-[11px] font-black uppercase tracking-wide text-slate-500">
-            moyenne du mois
+            {{ usesVerifierSitePerformance ? 'performance du mois' : 'moyenne du mois' }}
+          </p>
+          <p *ngIf="usesVerifierSitePerformance" class="mt-2 text-xs text-slate-500">
+            {{ verifierPerformanceSummary.paidFc | number:'1.0-0' }} /
+            {{ verifierPerformanceSummary.expectedFc | number:'1.0-0' }} FC
           </p>
         </div>
         <div class="rounded-xl border border-slate-200 p-3 text-center dark:border-slate-700">

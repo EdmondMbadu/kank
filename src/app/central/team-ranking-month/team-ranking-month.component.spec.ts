@@ -690,6 +690,24 @@ describe('TeamRankingMonthComponent', () => {
     expect(component.employeePerformanceVisualPercent(verifier)).toBe(91);
   });
 
+  it('keeps the verifier’s assigned-site tracking out of individual and overall ranking percentages', () => {
+    const { component, auth } = createComponent();
+    auth.isAdmin = true;
+    component.performanceMetricMode = 'amount';
+    const weeks = [{ paidFc: 300000, expectedFc: 1000000 }, { paidFc: 70000, expectedFc: 100000 }];
+    const verifier = { uid: 'verifier', role: 'Vérificateur', investigationPerformanceMonthly: {
+      '3-2026': { percent: 33.64, weeks },
+    } } as any;
+    component.amountPerformanceSummary = { percent: 62.5, visualPercent: 62.5 } as any;
+    (component as any).amountPerformanceByEmployee = { '|verifier': { percent: 91, visualPercent: 91 } };
+    const ownPage = Object.create(EmployeePageComponent.prototype) as EmployeePageComponent;
+    ownPage.employee = verifier;
+    ownPage.investigationMonthlyPerformanceWeeks = weeks as any;
+    expect(ownPage.currentPerformancePercent).toBe(33.64);
+    expect(component.employeePerformancePercent(verifier)).toBe(91);
+    expect(component.currentPerformancePercent).toBe(62.5);
+  });
+
   describe('rotation payroll routing', () => {
     function scenario() {
       const setup = createComponent();
