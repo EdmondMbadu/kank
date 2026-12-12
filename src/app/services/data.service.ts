@@ -86,7 +86,8 @@ export type InvestigationMediaErrorStage =
   | 'save-audit';
 
 export type ClientRegistrationErrorStage =
-  | 'profile-photo' | 'home-photo' | 'save-client' | 'save-totals';
+  | 'profile-photo' | 'home-photo' | 'save-client' | 'save-totals'
+  | 'archive-cycle' | 'assign-agent' | 'save-performance';
 
 export type AttendancePhotoVerificationVerdict = 'clear' | 'duplicate';
 
@@ -2265,6 +2266,18 @@ export class DataService {
     return employeeRef.set(data, { merge: true });
   }
 
+  // These two writes must succeed together. Otherwise a failed response can
+  // leave the next cycle saved with the previous cycle's savings payments.
+  private commitCycleWrite(
+    ref: AngularFirestoreDocument<Client>, data: Record<string, unknown>,
+    savingsPayments: Client['savingsPayments']
+  ): Promise<void> {
+    const batch = this.afs.firestore.batch();
+    batch.set(ref.ref, data, { merge: true });
+    if (savingsPayments !== undefined) batch.update(ref.ref, { savingsPayments });
+    return batch.commit();
+  }
+
   initiateNewDebtCycle(client: Client) {
     const data = {
       firstName: client.firstName,
@@ -2303,14 +2316,7 @@ export class DataService {
     const clientRef: AngularFirestoreDocument<Client> = this.afs.doc(
       `users/${this.auth.currentUser.uid}/clients/${client.uid}`
     );
-    return clientRef
-      .set(data, { merge: true })
-      .then(() => {
-        // Explicitly set `savingsPayments` to ensure it is not merged
-        clientRef.update({ savingsPayments: client.savingsPayments });
-      })
-      .catch((error) => console.error('Failed to update client data:', error));
-    // return clientRef.set(data, { merge: true });
+    return this.commitCycleWrite(clientRef, data, client.savingsPayments);
   }
 
   registerNewDebtCycle(client: Client) {
@@ -2372,14 +2378,9 @@ export class DataService {
     const clientRef: AngularFirestoreDocument<Client> = this.afs.doc(
       `users/${this.auth.currentUser.uid}/clients/${client.uid}`
     );
-    return clientRef
-      .set(data, { merge: true })
-      .then(() => {
-        // Explicitly set `savingsPayments` to ensure it is not merged
-        return clientRef.update({ savingsPayments: client.savingsPayments });
-      });
-    // return clientRef.set(data, { merge: true });
+    return this.commitCycleWrite(clientRef, data, client.savingsPayments);
   }
+
   public async saveCurrentCycle(client: Client): Promise<void> {
     const clientRef: AngularFirestoreDocument<Client> = this.afs.doc(
       `users/${this.auth.currentUser.uid}/clients/${client.uid}`
@@ -2460,17 +2461,7 @@ export class DataService {
     const clientRef: AngularFirestoreDocument<Client> = this.afs.doc(
       `users/${this.auth.currentUser.uid}/clients/${client.uid}`
     );
-    return clientRef
-      .set(data, { merge: true })
-      .then(() => {
-        if (client.savingsPayments !== undefined) {
-          // Explicitly set `savingsPayments` to ensure it is not merged
-          return clientRef.update({ savingsPayments: client.savingsPayments });
-        }
-        return Promise.resolve();
-      })
-      .catch((error) => console.error('Failed to update client data:', error));
-    // return clientRef.set(data, { merge: true });
+    return this.commitCycleWrite(clientRef, data, client.savingsPayments);
   }
 
   transformRegisterClientToFullClient(client: Client) {

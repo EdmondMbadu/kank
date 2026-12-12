@@ -65,6 +65,7 @@ describe('CardCycleComponent', () => {
           validateClientCardPhone: validatePhone,
         } },
         { provide: DataService, useValue: {
+          logClientRegistrationError: jasmine.createSpy('logClientRegistrationError'),
           numbersValid: (value: string) => Number(value) > 0,
           updateUserInfoForNewCardCycleClient: updateInfo,
         } },
@@ -352,4 +353,31 @@ describe('CardCycleComponent', () => {
     expect(navigate).not.toHaveBeenCalled();
     expect(alertSpy).not.toHaveBeenCalled();
   }));
+  it('finishes a partial card save without repeating the successful card write', fakeAsync(() => {
+
+    updateInfo.and.rejectWith(new Error('offline'));
+    component.addNewCardClient(); flushMicrotasks();
+    expect(startCycle).toHaveBeenCalledTimes(1);
+    expect(navigate).not.toHaveBeenCalled();
+    updateInfo.and.resolveTo();
+    component.addNewCardClient(); flushMicrotasks();
+    expect(startCycle).toHaveBeenCalledTimes(1);
+    expect(validatePhone).toHaveBeenCalledTimes(1);
+    expect(updateInfo).toHaveBeenCalledTimes(2);
+    expect(navigate).toHaveBeenCalledTimes(1);
+  }));
+
+  it('allows correcting the phone after the save-time identity check rejects it', fakeAsync(() => {
+
+    startCycle.and.rejectWith(new CardPhoneValidationError('name-conflict', 'Aucun nom ne correspond.'));
+    component.addNewCardClient(); flushMicrotasks();
+    setPhone('0999999999');
+    startCycle.and.resolveTo();
+    component.addNewCardClient(); flushMicrotasks();
+    expect(startCycle).toHaveBeenCalledTimes(2);
+    expect(startCycle.calls.mostRecent().args[0].phoneNumber).toBe('0999999999');
+    expect(validatePhone).toHaveBeenCalledTimes(2);
+    expect(navigate).toHaveBeenCalledTimes(1);
+  }));
+
 });

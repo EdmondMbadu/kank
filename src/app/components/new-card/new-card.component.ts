@@ -1,3 +1,4 @@
+import { RegistrationSubmission, registrationFailureMessage } from 'src/app/utils/registration-submission.util';
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
@@ -45,6 +46,7 @@ export class NewCardComponent implements OnInit, OnDestroy {
   phoneInteracted = false;
   phoneIdentityError = '';
   isSubmitting = false;
+  private submission?: RegistrationSubmission;
   private destroyed = false;
   @ViewChild('phoneInput') phoneInput?: ElementRef<HTMLInputElement>;
   amountPaidToday: string = '';
@@ -96,6 +98,7 @@ export class NewCardComponent implements OnInit, OnDestroy {
 
   addNewCardClient() {
     if (this.isSubmitting) return;
+    if (this.submission) { void this.addClientAndNavigate(); return; }
     this.phoneIdentityError = '';
     this.phoneInteracted = true;
     if (!this.isPhoneNumberValid) {
@@ -129,21 +132,19 @@ export class NewCardComponent implements OnInit, OnDestroy {
     this.isSubmitting = true;
     const card = { ...this.card };
     try {
-      await this.auth.validateClientCardPhone(card);
-      if (this.destroyed) return;
-      const conf = confirm(
-        `${card.firstName} ${card.middleName} ${card.lastName} va commencez a verser un montant de ${card.amountToPay} FC minimum pour sa carte. Voulez-vous quand même continuer ?`
-      );
-      if (!conf) return;
-      card.payments = {
-        [this.time.todaysDate()]: card.amountToPay!,
-      };
-      this.card = card;
-      const addCardResult = await this.auth.addNewClientCard(card);
-      // Proceed with the next operation only after the previous one has completed.
-      const updateInfoResult = await this.data.updateUserInfoForNewCardClient(
-        card
-      );
+      if (!this.submission) {
+        await this.auth.validateClientCardPhone(card);
+        if (this.destroyed) return;
+        if (!confirm(`${card.firstName} ${card.middleName} ${card.lastName} va commencez a verser un montant de ${card.amountToPay} FC minimum pour sa carte. Voulez-vous quand même continuer ?`)) return;
+        card.payments = { [this.time.todaysDate()]: card.amountToPay! };
+        this.card = card;
+        this.submission = new RegistrationSubmission([
+          { stage: 'save-client', save: () => this.auth.addNewClientCard(card) },
+          { stage: 'save-totals', save: () => this.data.updateUserInfoForNewCardClient(card) },
+        ]);
+      }
+      await this.submission.run();
+      this.submission = undefined;
       console.log('Informations utilisateur cartes mises à jour avec succès');
       if (this.destroyed) return;
       this.resetFields();
@@ -151,13 +152,15 @@ export class NewCardComponent implements OnInit, OnDestroy {
     } catch (err) {
       if (this.destroyed) return;
       if (err instanceof CardPhoneValidationError) {
+        if (!this.submission?.completedSteps) this.submission = undefined;
         this.phoneIdentityError = err.message;
         this.phoneInput?.nativeElement.focus();
         return;
       }
-      alert(
-        "Quelque chose s'est mal passé. Impossible d'ajouter un nouveau client de carte. Essayez encore"
-      );
+      const partial = !!this.submission?.completedSteps;
+      this.data.logClientRegistrationError(err, this.submission?.stage || 'save-client', card.uid);
+      if (!partial) this.submission = undefined;
+      alert(registrationFailureMessage(err, partial));
       console.log(err);
     } finally {
       this.isSubmitting = false;

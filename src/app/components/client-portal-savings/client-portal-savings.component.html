@@ -1,4 +1,10 @@
 <app-navbar [email]="this.auth.currentUser.email"[firstName]="this.auth.currentUser.firstName" [path]="'home'"></app-navbar>
+<div *ngIf="profilePhotoUpload.busy" role="status" aria-live="polite" class="mx-auto my-3 max-w-sm rounded-xl bg-emerald-50 p-3 text-center text-sm text-emerald-800">
+  {{ profilePhotoUpload.saving ? 'Enregistrement de la photo…' : 'Photo du client en cours d’envoi… Veuillez patienter.' }}
+  <span *ngIf="profilePhotoUpload.progress !== null">{{ profilePhotoUpload.progress }} %</span>
+  <progress max="100" [attr.value]="profilePhotoUpload.progress" aria-label="Envoi de la photo du client" class="mt-2 h-2 w-full accent-emerald-600"></progress>
+</div>
+
 
 <div class="flex container mx-auto justify-center m-12">
     <h1 class="hidden md:block text-2xl text-center md:text-4xl mr-10 ">Profile Du Client Epargne</h1>
@@ -7,12 +13,12 @@
 </div>
 <div *ngIf="!client?.profilePicture" class="flex container mx-auto justify-center">
     
-    <input type="file" [id]="'putPicture'" style="display:none" (change)="startUpload($any($event.target).files)">
-    <button (click)="onImageClick('putPicture')" type="button" class="text-white bg-green-700 hover:bg-green-800 focus:outline-none focus:ring-4 focus:ring-green-300 font-medium rounded-full text-sm px-5 py-2.5 text-center me-2 mb-2 dark:bg-green-600 dark:hover:bg-green-700 dark:focus:ring-green-800">Ajouter Photo Du Client</button>
+    <input type="file" [id]="'putPicture'" style="display:none" accept="image/*" [disabled]="profilePhotoUpload.busy" (change)="startUpload($any($event.target).files)">
+    <button [disabled]="profilePhotoUpload.busy" (click)="onImageClick('putPicture')" type="button" class="text-white bg-green-700 hover:bg-green-800 focus:outline-none focus:ring-4 focus:ring-green-300 font-medium rounded-full text-sm px-5 py-2.5 text-center me-2 mb-2 dark:bg-green-600 dark:hover:bg-green-700 dark:focus:ring-green-800">Ajouter Photo Du Client</button>
 </div>
 <div *ngIf="client?.profilePicture" class="flex container mx-auto justify-center">
     <div *ngIf="client?.profilePicture?.downloadURL" >
-        <input type="file" [id]="'changePicture'" style="display:none" (change)="startUpload($any($event.target).files)">
+        <input type="file" [id]="'changePicture'" style="display:none" accept="image/*" [disabled]="profilePhotoUpload.busy" (change)="startUpload($any($event.target).files)">
         <a (click)="onImageClick('changePicture')">  <img [src]="client.profilePicture!.downloadURL" class="h-64 md:h-80 mb-4" alt="">
    
         </a>

@@ -225,6 +225,7 @@
                 <input
                   type="file"
                   id="putHomePicture"
+                  [disabled]="homePictureUploading || isLoading || hasPendingSubmission"
                   aria-describedby="homePictureGuidance"
                   accept="image/*"
                   class="hidden"
@@ -233,6 +234,7 @@
                 <input
                   type="file"
                   id="changeHomePicture"
+                  [disabled]="homePictureUploading || isLoading || hasPendingSubmission"
                   aria-describedby="homePictureGuidance"
                   accept="image/*"
                   class="hidden"
@@ -262,16 +264,19 @@
                   type="button"
                   aria-describedby="homePictureGuidance"
                   class="cycle-secondary-button mt-3 w-full"
-                  [disabled]="homePictureUploading"
+                  [disabled]="homePictureUploading || isLoading || hasPendingSubmission"
                   (click)="onImageClick(homePictureUrl ? 'changeHomePicture' : 'putHomePicture')"
                 >
                   {{ homePictureUploading ? 'Chargement...' : (homePictureUrl ? 'Changer la photo' : 'Ajouter la photo') }}
                 </button>
                 <p
-                  *ngIf="homePictureUploading"
+                  *ngIf="homePictureUploading" role="status" aria-live="polite"
                   class="mt-2 text-center text-xs font-semibold text-emerald-700"
                 >
-                  Aperçu affiché. Finalisation du chargement...
+                  {{ homeUploadProgress === 100 ? 'Finalisation de la photo…' : 'Photo de la maison en cours d’envoi…' }}
+                  <span *ngIf="homeUploadProgress !== null">{{ homeUploadProgress }} %</span>
+                  <progress max="100" [attr.value]="homeUploadProgress" aria-label="Envoi de la photo de la maison" class="mt-2 h-2 w-full accent-emerald-600"></progress>
+                  {{ photoUploadMessage }}
                 </p>
               </div>
 
@@ -743,10 +748,10 @@
           </a>
           <button
             class="cycle-danger-button"
-            [disabled]="!moneyPolicyLoaded"
+            [disabled]="!moneyPolicyLoaded || homePictureUploading || isLoading"
             (click)="registerClientNewDebtCycle()"
           >
-            {{ moneyPolicyLoaded ? "Soumettre" : "Chargement de la règle…" }}
+            {{ homePictureUploading ? "Envoi de la photo…" : (hasPendingSubmission ? "Terminer l’enregistrement" : (moneyPolicyLoaded ? "Soumettre" : "Chargement de la règle…")) }}
           </button>
         </div>
       </div>
@@ -756,7 +761,7 @@
 
 <div
   *ngIf="isLoading"
-  class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 px-4 backdrop-blur-sm"
+  class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/55 px-4 backdrop-blur-sm"
 >
   <div
     role="status"
@@ -828,8 +833,10 @@
       </span>
     </label>
 
+    <p *ngIf="homePictureUploading" role="status" aria-live="polite" class="mt-4 text-sm text-emerald-700">{{ photoUploadMessage }}</p>
     <div class="sticky bottom-0 mt-5 flex flex-col gap-3 border-t border-slate-100 bg-white pt-4 sm:flex-row sm:justify-between">
       <button
+        [disabled]="isLoading"
         (click)="toggle('showConfirmation')"
         class="cycle-cancel-button justify-center"
       >
@@ -837,10 +844,10 @@
       </button>
       <button
         class="cycle-primary-button justify-center disabled:cursor-not-allowed disabled:opacity-50"
-        [disabled]="isLoading || !isConfirmed || !moneyPolicyLoaded"
+        [disabled]="isLoading || homePictureUploading || !isConfirmed || !moneyPolicyLoaded"
         (click)="submitNewCycleRegistration()"
       >
-        {{ isLoading ? 'Enregistrement…' : 'Enregistrer le nouveau cycle' }}
+        {{ isLoading ? 'Enregistrement…' : (homePictureUploading ? 'Envoi de la photo…' : 'Enregistrer le nouveau cycle') }}
       </button>
     </div>
   </div>

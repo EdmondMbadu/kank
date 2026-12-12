@@ -1,3 +1,4 @@
+import { RegistrationSubmission, registrationFailureMessage } from 'src/app/utils/registration-submission.util';
 import { Component, OnInit } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Client } from 'src/app/models/client';
@@ -19,6 +20,8 @@ export class DebtCycleComponent implements OnInit {
   amountToPayDisplay: boolean = false;
   debtCycleDisplay: boolean = false;
   client = new Client();
+  private submission?: RegistrationSubmission;
+  isLoading = false;
   applicationFee: string = '';
   memberShipFee: string = '';
   savings: string = '';
@@ -52,7 +55,10 @@ export class DebtCycleComponent implements OnInit {
 
   retrieveClient(): void {
     this.auth.getAllClients().subscribe((data: any) => {
-      this.client = data[Number(this.id)];
+      if (this.client?.uid) return;
+      const selected = data[Number(this.id)];
+      if (!selected?.uid) return;
+      this.client = JSON.parse(JSON.stringify(selected));
     });
   }
 
@@ -96,7 +102,9 @@ export class DebtCycleComponent implements OnInit {
     }
   }
 
-  initiateClientNewDebtCycle() {
+  async initiateClientNewDebtCycle() {
+    if (this.isLoading) return;
+    if (this.submission) { await this.finishSubmission(); return; }
     let inputValid = this.data.numbersValid(
       this.loanAmount,
       this.savings,
@@ -130,47 +138,35 @@ export class DebtCycleComponent implements OnInit {
       if (!conf) {
         return;
       }
-      this.setClientNewDebtCycleValues();
-      this.data
-        .initiateNewDebtCycle(this.client)
-
-        .then(
-          (res: any) => {
-            this.router.navigate(['/client-portal/' + this.id]);
-          },
-          (err: any) => {
-            alert(
-              "Quelque chose s'est mal passé. Impossible de proceder avec le nouveau cycle!"
-            );
-          }
-        )
-        .then(() => {
-          this.performance
-            .updateUserPerformance(this.client)
-            .then((res: any) => {
-              console.log('updated user info performance');
-            })
-            .catch((err: any) => {
-              console.log('error while updating performance');
-            });
-        });
-
-      let date = this.time.todaysDateMonthDayYear();
-      this.data
-        .updateUserInfoForClientNewDebtCycle(this.client, this.savings, date)
-        .then(
-          (res: any) => {
-            console.log('Informations utilisateur mises à jour avec succès');
-          },
-          (err: any) => {
-            alert(
-              "Quelque chose s'est mal passé. Impossible de proceder avec le nouveau cycle!"
-            );
-          }
-        );
-
-      this.resetFields();
+      const client: Client = JSON.parse(JSON.stringify(this.client));
+      this.setClientNewDebtCycleValues(client);
+      const savings = this.savings, date = this.time.todaysDateMonthDayYear();
+      this.submission = new RegistrationSubmission([
+        { stage: 'save-client', save: () => this.data.initiateNewDebtCycle(client) },
+        { stage: 'save-totals', save: () => this.data.updateUserInfoForClientNewDebtCycle(client, savings, date) },
+        { stage: 'save-performance', save: () => this.performance.updateUserPerformance(client) },
+      ]);
+      await this.finishSubmission();
       return;
+    }
+  }
+
+  private async finishSubmission(): Promise<void> {
+    if (this.isLoading || !this.submission) return;
+    this.isLoading = true;
+    try {
+      await this.submission.run();
+      this.submission = undefined;
+      this.resetFields();
+      this.router.navigate(['/client-portal/' + this.id]);
+    } catch (error) {
+      const partial = !!this.submission?.completedSteps;
+      this.data.logClientRegistrationError(error, this.submission?.stage || 'save-client', this.client.uid);
+      if (!partial) this.submission = undefined;
+      console.error(error);
+      alert(registrationFailureMessage(error, partial));
+    } finally {
+      this.isLoading = false;
     }
   }
   findAgentWithId(id: string) {
@@ -214,20 +210,20 @@ export class DebtCycleComponent implements OnInit {
     this.interestRate = '';
     this.middleName = '';
   }
-  setClientNewDebtCycleValues() {
-    this.client.savingsPayments = {};
-    this.client.savings = (
-      Number(this.client.savings) + Number(this.savings)
+  setClientNewDebtCycleValues(client: Client = this.client) {
+    client.savingsPayments = {};
+    client.savings = (
+      Number(client.savings) + Number(this.savings)
     ).toString();
-    this.client.savingsPayments = { [this.time.todaysDate()]: this.savings };
-    this.client.applicationFee = this.applicationFee;
-    this.client.middleName = this.middleName;
-    this.client.membershipFee = this.memberShipFee;
-    this.client.amountToPay = this.amountToPay;
-    this.client.loanAmount = this.loanAmount;
-    this.client.paymentPeriodRange = this.payRange;
-    this.client.debtCycleStartDate = this.debtCycleStartDate;
-    this.client.debtCycleEndDate = this.debtCycleEndDate;
-    this.client.interestRate = this.interestRate;
+    client.savingsPayments = { [this.time.todaysDate()]: this.savings };
+    client.applicationFee = this.applicationFee;
+    client.middleName = this.middleName;
+    client.membershipFee = this.memberShipFee;
+    client.amountToPay = this.amountToPay;
+    client.loanAmount = this.loanAmount;
+    client.paymentPeriodRange = this.payRange;
+    client.debtCycleStartDate = this.debtCycleStartDate;
+    client.debtCycleEndDate = this.debtCycleEndDate;
+    client.interestRate = this.interestRate;
   }
 }

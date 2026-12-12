@@ -256,7 +256,13 @@ describe('DataService', () => {
         update: jasmine.createSpy('update').and.resolveTo(),
       };
       service = new DataService(
-        { doc: () => clientRef, createId: () => 'old-cycle-snapshot' } as any,
+        { doc: () => clientRef, createId: () => 'old-cycle-snapshot', firestore: {
+          batch: () => ({
+            set: (_ref: any, data: any, options: any) => clientRef.set(data, options),
+            update: (_ref: any, data: any) => clientRef.update(data),
+            commit: async () => undefined,
+          }),
+        } } as any,
         {} as any, { currentUser: { uid: 'delvaux' } } as any,
         { getTomorrowsDateMonthDayYear: () => '10-7-2026', todaysDate: () => '10-6-2026-10-0-0' } as any,
         {} as any, {} as any
@@ -288,7 +294,9 @@ describe('DataService', () => {
     });
 
     it('reports a failed cycle write instead of navigating as if the audio reset succeeded', async () => {
-      clientRef.set.and.rejectWith(new Error('offline'));
+      (service as any).afs.firestore.batch = () => ({
+        set: () => {}, update: () => {}, commit: async () => { throw new Error('offline'); },
+      });
       await expectAsync(service.registerNewDebtCycle(stored)).toBeRejected();
       expect(clientRef.update).not.toHaveBeenCalled();
     });
@@ -1039,6 +1047,11 @@ describe('DataService', () => {
     };
     const afs = {
       doc: jasmine.createSpy('doc').and.returnValue(clientRef),
+      firestore: { batch: () => ({
+        set: (_ref: any, data: any, options: any) => clientRef.set(data, options),
+        update: (_ref: any, data: any) => clientRef.update(data),
+        commit: async () => undefined,
+      }) },
     };
     const service = new DataService(
       afs as any,

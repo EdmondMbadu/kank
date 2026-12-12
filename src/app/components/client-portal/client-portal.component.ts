@@ -1,3 +1,4 @@
+import { ClientPhotoUploadState } from 'src/app/utils/client-photo-upload-state.util';
 import { currentAuditConversationAudios } from 'src/app/utils/audit-conversation-audio.util';
 import {
   ChangeDetectorRef,
@@ -86,6 +87,7 @@ type ClientTrophyAwardRecord = ClientTrophyAward & { id: string };
 })
 export class ClientPortalComponent {
   client = new Client();
+  readonly profilePhotoUpload = new ClientPhotoUploadState();
   clientCycles: Client[] = [];
   selectedClientCycleIds = new Set<string>();
   clientGeneratedBenefit = 0;
@@ -696,7 +698,8 @@ export class ClientPortalComponent {
   }
   isFullPictureVisible = false;
   isHomePictureVisible = false;
-  isHomePictureUploading = false;
+  readonly homePhotoUpload = new ClientPhotoUploadState();
+  get isHomePictureUploading(): boolean { return this.homePhotoUpload.busy; }
 
   openBonusModal(): void {
     this.ensureBonusState();
@@ -1029,6 +1032,7 @@ export class ClientPortalComponent {
     }
   }
   async startHomePictureUpload(event: FileList | null) {
+    if (this.isHomePictureUploading) return;
     const file = event?.item(0);
     if (!file) {
       return;
@@ -1054,7 +1058,7 @@ export class ClientPortalComponent {
       return;
     }
 
-    this.isHomePictureUploading = true;
+    const client = this.client;
     const safeName = [this.client.firstName, this.client.middleName, this.client.lastName]
       .filter((part) => !!part?.trim())
       .join('-')
@@ -1062,21 +1066,15 @@ export class ClientPortalComponent {
     const path = `clients-home/${this.client.uid}/${Date.now()}-${safeName || 'client'}`;
 
     try {
-      const uploadTask = await this.storage.upload(path, file);
-      const downloadURL = await uploadTask.ref.getDownloadURL();
-      const avatar: Avatar = {
-        path,
-        downloadURL,
-        size: uploadTask.totalBytes.toString(),
-      };
-
-      await this.data.updateClientHomePictureData(this.client, avatar);
-      this.client.homePicture = avatar;
+      const photo = await this.homePhotoUpload.save(this.storage, path, file,
+        avatar => this.data.updateClientHomePictureData(client, avatar));
+      if (photo && this.client?.uid === client.uid) this.client.homePicture = photo;
     } catch (error) {
       console.error('Error updating client home picture:', error);
-      alert("Impossible de changer la photo maison. Réessayez.");
+      this.data.logClientRegistrationError(error, 'home-photo', client.uid);
+      alert('La photo de la maison n’a pas pu être enregistrée. Vérifiez votre connexion et réessayez. La photo précédente est conservée.');
     } finally {
-      this.isHomePictureUploading = false;
+
       this.resetHomePictureInput();
     }
   }
@@ -1284,44 +1282,30 @@ export class ClientPortalComponent {
       .then(() => console.log('agent clients list updated succesfully.'));
   }
   async startUpload(event: FileList) {
-    // console.log('current employee', this.client);
+    if (this.profilePhotoUpload.busy) return;
     const file = event?.item(0);
-    // console.log(' current file data', file);
-
-    if (file?.type.split('/')[0] !== 'image') {
-      console.log('unsupported file type');
-      return;
-    }
-    // the size cannot be greater than 10mb
-    if (file?.size >= 20000000) {
-      alert(
-        "L'image est trop grande. La Taille maximale du fichier est de 10MB"
-      );
-      return;
-    }
-    const path = `clients-avatar/${this.client.firstName}-${this.client.middleName}-${this.client.lastName}`;
-
-    // the main task
-    console.log('the path', path);
-
-    // this.task = await this.storage.upload(path, file);
-    const uploadTask = await this.storage.upload(path, file);
-    this.url = await uploadTask.ref.getDownloadURL();
-    uploadTask.totalBytes;
-    // console.log('the download url', this.url);
-    const avatar = {
-      path: path,
-      downloadURL: this.url,
-      size: uploadTask.totalBytes.toString(),
-    };
+    if (!file) return;
+    if (!file.type.startsWith('image/')) { alert('Veuillez choisir une image.'); return; }
+    if (file.size >= 20000000) { alert('La photo doit faire moins de 20 Mo.'); return; }
+    const client = this.client;
+    if (!client?.uid) { alert('Client introuvable.'); return; }
+    const path = `clients-avatar/${client.uid}-${Date.now()}`;
     try {
-      await this.data.updateClientPictureData(this.client, avatar);
+      const photo = await this.profilePhotoUpload.save(this.storage, path, file,
+        avatar => this.data.updateClientPictureData(client, avatar));
+      if (photo) {
+        this.url = photo.downloadURL!;
+        if (this.client?.uid === client.uid) this.client.profilePicture = photo;
+      }
     } catch (error) {
-      console.error('Error updating employee picture:', error);
+      this.data.logClientRegistrationError(error, 'profile-photo', client.uid);
+      console.error('Client profile photo could not be saved:', error);
+      alert('La photo du client n’a pas pu être enregistrée. Vérifiez votre connexion et réessayez. La photo précédente est conservée.');
     }
-    // this.router.navigate(['/home']);
   }
   onImageClick(id: string): void {
+    if (id === 'changeHomePicture' && this.isHomePictureUploading) return;
+    if ((id === 'putPicture' || id === 'changePicture') && this.profilePhotoUpload.busy) return;
     const fileInput = document.getElementById(id) as HTMLInputElement;
     fileInput.click();
   }

@@ -1,3 +1,4 @@
+import { RegistrationSubmission, registrationFailureMessage } from 'src/app/utils/registration-submission.util';
 import { Component, OnInit } from '@angular/core';
 import { Router } from '@angular/router';
 import { Client } from 'src/app/models/client';
@@ -26,6 +27,8 @@ export class NewClientComponent implements OnInit {
   amountToPayDisplay: boolean = false;
   debtCycleDisplay: boolean = false;
   client = new Client();
+  private submission?: RegistrationSubmission;
+  isLoading = false;
   firstName: string = '';
   lastName: string = '';
   middleName: string = '';
@@ -52,6 +55,8 @@ export class NewClientComponent implements OnInit {
   loanAmountOtherDisplay: boolean = false;
 
   async addNewClient() {
+    if (this.isLoading) return;
+    if (this.submission) { await this.finishSubmission(); return; }
     let date = this.time.todaysDateMonthDayYear();
     let inputValid = this.data.numbersValid(
       this.loanAmount,
@@ -107,34 +112,35 @@ export class NewClientComponent implements OnInit {
       }
       this.setNewClientValues();
 
-      try {
-        await this.auth.addNewClient(this.client);
-        await this.data.updateUserInfoForNewClient(this.client, date);
-        console.log('Informations utilisateur mises à jour avec succès');
-        this.router.navigate(['client-info-savings']);
-      } catch (error) {
-        console.error('Error:', error);
-        alert("Quelque chose s'est mal passé. Reessayez");
-      }
-      // .then(() => {
-      //   if (this.auth.clientId !== undefined) {
-      //     employee?.clients?.push(this.auth.clientId);
-      //     console.log(
-      //       'entering here, agent clients after update',
-      //       employee!.clients
-      //     );
-      //   }
-      //   this.data.updateEmployeeInfoForClientAgentAssignment(employee!);
-      // })
-      // .then(() => {
-      //   this.performance.updateUserPerformance(this.client);
-      // });
-
-      this.resetFields();
+      const client: Client = JSON.parse(JSON.stringify(this.client));
+      this.submission = new RegistrationSubmission([
+        { stage: 'save-client', save: () => this.auth.addNewClient(client) },
+        { stage: 'save-totals', save: () => this.data.updateUserInfoForNewClient(client, date) },
+      ]);
+      await this.finishSubmission();
       return;
     }
   }
 
+
+  private async finishSubmission(): Promise<void> {
+    if (this.isLoading || !this.submission) return;
+    this.isLoading = true;
+    try {
+      await this.submission.run();
+      this.submission = undefined;
+      this.resetFields();
+      this.router.navigate(['client-info-savings']);
+    } catch (error) {
+      const partial = !!this.submission?.completedSteps;
+      this.data.logClientRegistrationError(error, this.submission?.stage || 'save-client', this.auth.clientId);
+      if (!partial) this.submission = undefined;
+      console.error(error);
+      alert(registrationFailureMessage(error, partial));
+    } finally {
+      this.isLoading = false;
+    }
+  }
   displayApplicationFeeOtherAmount() {
     if (this.applicactionFee === 'Autre Montant') {
       this.applicationFeeOtherDisplay = true;

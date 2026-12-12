@@ -272,7 +272,7 @@
             </a>
             <button
               class="transform-danger-button"
-              (click)="initiateClientNewDebtCycle()"
+              [disabled]="isLoading" (click)="initiateClientNewDebtCycle()"
             >
               Soumettre
             </button>
@@ -344,17 +344,17 @@
 
     <div class="sticky bottom-0 mt-5 flex flex-col gap-3 border-t border-slate-100 bg-white pt-4 sm:flex-row sm:justify-between">
       <button
-        (click)="toggle('showConfirmation')"
+        [disabled]="isLoading" (click)="toggle('showConfirmation')"
         class="transform-cancel-button justify-center"
       >
         Annuler
       </button>
       <button
-        [disabled]="!isConfirmed"
+        [disabled]="isLoading || !isConfirmed"
         (click)="submitFullClient()"
         class="transform-primary-button justify-center disabled:cursor-not-allowed disabled:opacity-50"
       >
-        Continuer
+        {{ isLoading ? 'Enregistrement…' : 'Continuer' }}
       </button>
     </div>
   </div>
@@ -362,7 +362,7 @@
 
 <div
   *ngIf="isLoading"
-  class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 px-4 backdrop-blur-sm"
+  class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/55 px-4 backdrop-blur-sm"
 >
   <div
     role="status"

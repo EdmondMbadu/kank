@@ -1,6 +1,6 @@
 import { Component, OnDestroy, OnInit } from '@angular/core';
 import { AngularFireFunctions } from '@angular/fire/compat/functions';
-import { AngularFireStorage } from '@angular/fire/compat/storage';
+import { AngularFireStorage, AngularFireUploadTask } from '@angular/fire/compat/storage';
 import { ActivatedRoute, Router } from '@angular/router';
 import { of, Subscription } from 'rxjs';
 import { switchMap } from 'rxjs/operators';
@@ -13,6 +13,7 @@ import { MoneyAvailabilityPolicyService } from 'src/app/services/money-availabil
 import { TimeService } from 'src/app/services/time.service';
 import { ComputationService } from 'src/app/shrink/services/computation.service';
 import { recoverOrRetryClientPhotoUpload } from 'src/app/utils/client-photo-recovery.util';
+import { RegistrationSubmission, registrationFailureMessage } from 'src/app/utils/registration-submission.util';
 import { toAppDate, toAppDateFull } from 'src/app/utils/date-util';
 import { emptyAuditConversationAudioFields } from 'src/app/utils/audit-conversation-audio.util';
 import {
@@ -103,6 +104,21 @@ export class NewCycleRegisterComponent implements OnInit, OnDestroy {
   newReferencePhone: string = '';
   homePictureUrl: string = '';
   homePictureUploading: boolean = false;
+  homeUploadProgress: number | null = null;
+  homePictureUploadFailed = false;
+  private photoProgressSubscription?: Subscription;
+  private submission?: RegistrationSubmission;
+  get hasPendingSubmission(): boolean { return !!this.submission; }
+  readonly photoUploadMessage = 'La photo de la maison est encore en cours d’envoi. Veuillez patienter avant d’enregistrer.';
+
+  private photoReady(): boolean {
+    if (this.homePictureUploading) { alert(this.photoUploadMessage); return false; }
+    if (this.homePictureUploadFailed || !this.client.homePicture?.downloadURL) {
+      alert('Veuillez sélectionner la photo de la maison et attendre la fin de son envoi.');
+      return false;
+    }
+    return true;
+  }
 
   /** Normalize text so “  Élodie ” === “elodie” */
   private norm = (s: string | undefined) => (s ?? '').trim().toLowerCase();
@@ -143,6 +159,7 @@ export class NewCycleRegisterComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.moneyPolicySubscription?.unsubscribe();
+    this.photoProgressSubscription?.unsubscribe();
   }
   phonePattern = /^[0-9]{10}$/;
 
@@ -180,7 +197,25 @@ export class NewCycleRegisterComponent implements OnInit, OnDestroy {
       const clients = Array.isArray(data) ? data : [];
       this.allClients = clients.filter(Boolean);
       this.clientsLoaded = Array.isArray(data);
-      this.client = clients[Number(this.id)];
+      this.numberOfCurrentClients = this.data.findClientsWithDebts(
+        this.allClients
+      ).length; // clients with debt number
+      this.maxNumberOfClients = Number(this.auth.currentUser.maxNumberOfClients)
+        ? Number(this.auth.currentUser.maxNumberOfClients)
+        : this.data.generalMaxNumberOfClients;
+      this.maxNumberOfDaysToLend = Number(
+        this.auth.currentUser.maxNumberOfDaysToLend
+      )
+        ? Number(this.auth.currentUser.maxNumberOfDaysToLend)
+        : this.data.generalMaxNumberOfDaysToLend;
+      if (this.client?.uid) {
+        // Refresh derived eligibility without replacing edits or upload state.
+        this.refreshCreditEligibility();
+        return;
+      }
+      const selected = clients[Number(this.id)];
+      if (!selected?.uid) return;
+      this.client = JSON.parse(JSON.stringify(selected));
       this.initializeProductServiceSelection(this.client?.profession);
       this.homePictureUrl = this.client?.homePicture?.downloadURL || '';
       this.originalPhoneNumberAtLoad = this.client?.phoneNumber || '';
@@ -195,33 +230,10 @@ export class NewCycleRegisterComponent implements OnInit, OnDestroy {
         this.client.previousHomePictures = [];
       }
       this.updateAge(); // calcule l’âge si birthDate existe déjà
-      this.numberOfCurrentClients = this.data.findClientsWithDebts(
-        this.allClients
-      ).length; // clients with debt number
       this.middleName =
         this.client.middleName !== undefined ? this.client.middleName : '';
-      this.maxNumberOfClients = Number(this.auth.currentUser.maxNumberOfClients)
-        ? Number(this.auth.currentUser.maxNumberOfClients)
-        : this.data.generalMaxNumberOfClients;
-      this.maxNumberOfDaysToLend = Number(
-        this.auth.currentUser.maxNumberOfDaysToLend
-      )
-        ? Number(this.auth.currentUser.maxNumberOfDaysToLend)
-        : this.data.generalMaxNumberOfDaysToLend;
-      this.syncCreditEligibilityState();
-      // ✅ NEW: six-month grace reset for score ≤ 0
-      this.maybeResetCreditScoreFromDormancy();
-      this.syncCreditEligibilityState();
+      this.refreshCreditEligibility();
       this.syncMoneyAvailability();
-      // get credit score to find maxLoanAmount
-      if (this.client && this.client.creditScore !== undefined) {
-        this.maxLoanAmount = this.compute.getMaxLendAmount(
-          Number(this.client.creditScore)
-        );
-      } else {
-        this.maxLoanAmount = 400000;
-        console.error('Client or credit score is undefined');
-      }
       /* <<< NEW: pre‑select fixed fees >>> */
       this.applicationFee = this.FIXED_APPLICATION_FEE;
       this.memberShipFee = this.FIXED_MEMBERSHIP_FEE;
@@ -283,6 +295,9 @@ export class NewCycleRegisterComponent implements OnInit, OnDestroy {
   }
 
   registerClientNewDebtCycle() {
+    if (this.isLoading) return;
+    if (this.submission) { this.showConfirmation = true; return; }
+    if (!this.photoReady()) return;
     if (!this.moneyPolicyLoaded) {
       alert(
         'La règle de disponibilité est encore en cours de chargement. Réessayez dans un instant.'
@@ -565,60 +580,59 @@ export class NewCycleRegisterComponent implements OnInit, OnDestroy {
     this.homePictureUploading = false;
   }
 
-  private setClientNewDebtCycleValues(): void {
+  private setClientNewDebtCycleValues(client: Client): void {
     this.syncProfessionFromProductService();
     /* ----- DATE FIELDS (use new helper) ----- */
-    this.requestDate = toAppDate(this.requestDate);
     const today = toAppDateFull(new Date());
 
-    this.client.requestDate = this.requestDate;
-    this.client.moneyAvailabilityMinimumDate =
+    client.requestDate = toAppDate(this.requestDate);
+    client.moneyAvailabilityMinimumDate =
       this.moneyAvailability.earliestDateIso;
-    this.client.moneyAvailabilityPolicySnapshot =
+    client.moneyAvailabilityPolicySnapshot =
       createMoneyAvailabilityPolicySnapshot(
         this.moneyAvailability,
         this.resolvedMoneyPolicy
       );
-    this.client.dateOfRequest = today;
-    this.client.auditConversationCycleStartedAt = today;
-    Object.assign(this.client, emptyAuditConversationAudioFields());
-    this.client.homeAvenue = this.client.homeAvenue?.trim();
-    this.client.homeQuartier = this.client.homeQuartier?.trim();
-    this.client.homeCommune = this.client.homeCommune?.trim();
-    this.client.homeNumber = this.client.homeNumber?.trim();
-    this.client.homeAddress = this.buildPreciseHomeAddress();
+    client.dateOfRequest = today;
+    client.auditConversationCycleStartedAt = today;
+    Object.assign(client, emptyAuditConversationAudioFields());
+    client.homeAvenue = client.homeAvenue?.trim();
+    client.homeQuartier = client.homeQuartier?.trim();
+    client.homeCommune = client.homeCommune?.trim();
+    client.homeNumber = client.homeNumber?.trim();
+    client.homeAddress = this.buildPreciseHomeAddress();
     /* --- BirthDate : uniquement si elle n’existe pas déjà et a été saisie --- */
-    if (!this.client.birthDate && this.birthDateInput) {
-      this.client.birthDate = toAppDate(this.birthDateInput); // jj-mm-aaaa
+    if (!client.birthDate && this.birthDateInput) {
+      client.birthDate = toAppDate(this.birthDateInput); // jj-mm-aaaa
     }
 
     /* ----- UNCHANGED FIELDS ↓ ---------------- */
-    this.client.previousSavingsPayments = { ...this.client.savingsPayments };
-    this.client.previousPayments = {
-      ...this.client.previousPayments,
-      ...this.client.payments,
+    client.previousSavingsPayments = { ...client.savingsPayments };
+    client.previousPayments = {
+      ...client.previousPayments,
+      ...client.payments,
     };
-    this.client.previousPaymentSources = {
-      ...this.client.previousPaymentSources,
-      ...this.client.paymentSources,
+    client.previousPaymentSources = {
+      ...client.previousPaymentSources,
+      ...client.paymentSources,
     };
-    this.client.savingsPayments = {};
-    this.client.paymentSources = {};
+    client.savingsPayments = {};
+    client.paymentSources = {};
 
-    this.client.savings = (
-      Number(this.client.savings) + Number(this.savings)
+    client.savings = (
+      Number(client.savings) + Number(this.savings)
     ).toString();
 
-    this.client.savingsPayments = { [today]: this.savings };
-    this.client.applicationFee = this.applicationFee;
-    this.client.membershipFee = this.memberShipFee;
-    this.client.loanAmount = this.loanAmount;
-    this.client.requestAmount = this.loanAmount;
-    this.client.references = [...this.references];
+    client.savingsPayments = { [today]: this.savings };
+    client.applicationFee = this.applicationFee;
+    client.membershipFee = this.memberShipFee;
+    client.loanAmount = this.loanAmount;
+    client.requestAmount = this.loanAmount;
+    client.references = [...this.references];
 
-    this.client.applicationFeePayments = { [today]: this.applicationFee };
-    this.client.membershipFeePayments = { [today]: this.memberShipFee };
-    this.client.comments = [];
+    client.applicationFeePayments = { [today]: this.applicationFee };
+    client.membershipFeePayments = { [today]: this.memberShipFee };
+    client.comments = [];
   }
 
   get showOtherProductServiceInput(): boolean {
@@ -662,51 +676,51 @@ export class NewCycleRegisterComponent implements OnInit, OnDestroy {
 
   // -------------------------------------------------------
   async submitNewCycleRegistration() {
+    if (this.isLoading) return;
     if (!this.isConfirmed) {
       alert('Veuillez confirmer que vous avez respecté toutes les règles.');
       return;
     }
     if (!this.moneyPolicyLoaded) {
-      alert(
-        'La règle de disponibilité est encore en cours de chargement. Réessayez dans un instant.'
-      );
+      alert('La règle de disponibilité est encore en cours de chargement. Réessayez dans un instant.');
       return;
     }
-
-    const normalizedLoanAmount = coerceToNumber(this.loanAmount);
-    if (
-      normalizedLoanAmount === null ||
-      !this.validateLoanBudget(normalizedLoanAmount)
-    ) {
-      return;
+    if (!this.submission) {
+      if (!this.photoReady()) return;
+      const amount = coerceToNumber(this.loanAmount);
+      if (amount === null || !this.validateLoanBudget(amount)) return;
     }
-
-    this.syncMoneyAvailability();
-
-    this.toggle('isLoading');
-
+    this.isLoading = true;
     try {
-      await this.data.saveCurrentCycle(this.client);
-
-      // Make sure we capture the old phone into history if it changed in this form
-      this.ensurePhoneHistoryIfChanged();
-      this.ensureHomePictureHistoryIfChanged();
-
-      this.setClientNewDebtCycleValues();
-      await this.data.registerNewDebtCycle(this.client);
-      await this.data.updateUserInfoForRegisterClientNewDebtCycleOfflineSafe(
-        this.client,
-        Number(this.savings),
-        toAppDate(new Date())
-      );
-
-      this.router.navigate(['/register-portal/' + this.id]);
-    } catch (err) {
-      console.error(err);
-      alert("Quelque chose s'est mal passé.");
-    } finally {
-      this.toggle('isLoading');
+      if (!this.submission) {
+        this.syncMoneyAvailability();
+        this.syncProfessionFromProductService();
+        const original: Client = JSON.parse(JSON.stringify(this.client));
+        const payload: Client = JSON.parse(JSON.stringify(this.client));
+        this.ensurePhoneHistoryIfChanged(payload);
+        this.ensureHomePictureHistoryIfChanged(payload);
+        this.setClientNewDebtCycleValues(payload);
+        const savings = Number(this.savings), date = toAppDate(new Date());
+        this.submission = new RegistrationSubmission([
+          { stage: 'archive-cycle', save: () => this.data.saveCurrentCycle(original) },
+          { stage: 'save-client', save: () => this.data.registerNewDebtCycle(payload) },
+          { stage: 'save-totals', save: () => this.data.updateUserInfoForRegisterClientNewDebtCycleOfflineSafe(payload, savings, date) },
+        ]);
+      }
+      await this.submission.run();
+      this.submission = undefined;
+      this.showConfirmation = false;
+      this.isConfirmed = false;
       this.resetFields();
+      this.router.navigate(['/register-portal/' + this.id]);
+    } catch (error) {
+      const partial = !!this.submission?.completedSteps;
+      this.data.logClientRegistrationError(error, this.submission?.stage || 'save-client', this.client.uid);
+      if (!partial) this.submission = undefined;
+      console.error(error);
+      alert(registrationFailureMessage(error, partial));
+    } finally {
+      this.isLoading = false;
     }
   }
 
@@ -758,6 +772,7 @@ export class NewCycleRegisterComponent implements OnInit, OnDestroy {
     this[property] = !this[property];
   }
   onImageClick(id: string): void {
+    if (this.homePictureUploading || this.isLoading || this.submission) return;
     const fileInput = document.getElementById(id) as HTMLInputElement | null;
     fileInput?.click();
   }
@@ -767,6 +782,7 @@ export class NewCycleRegisterComponent implements OnInit, OnDestroy {
   }
 
   async startHomePictureUpload(event: FileList) {
+    if (this.homePictureUploading || this.isLoading || this.submission) return;
     const file = event?.item(0);
 
     if (file?.type.split('/')[0] !== 'image') {
@@ -783,12 +799,20 @@ export class NewCycleRegisterComponent implements OnInit, OnDestroy {
     const localPreviewUrl = URL.createObjectURL(file);
     this.homePictureUrl = localPreviewUrl;
     this.homePictureUploading = true;
+    this.homeUploadProgress = null;
+    this.homePictureUploadFailed = false;
     const uniqueSuffix = Date.now();
     const path = `clients-home/${this.client.firstName}-${this.client.middleName}-${this.client.lastName}-${uniqueSuffix}`;
     const previousPictureUrl = this.client?.homePicture?.downloadURL || '';
 
     try {
-      const uploadTask = await this.storage.upload(path, file);
+      const task: AngularFireUploadTask = this.storage.upload(path, file);
+      this.photoProgressSubscription = task.percentageChanges?.().subscribe({
+        next: value => this.homeUploadProgress = typeof value === 'number' && Number.isFinite(value)
+          ? Math.max(0, Math.min(100, Math.round(value))) : null,
+        error: () => {},
+      });
+      const uploadTask = await task;
       const downloadURL = await uploadTask.ref.getDownloadURL();
       this.homePictureUrl = downloadURL;
       this.client.homePicture = {
@@ -797,6 +821,7 @@ export class NewCycleRegisterComponent implements OnInit, OnDestroy {
         size: uploadTask.totalBytes.toString(),
       };
     } catch (error) {
+      this.homeUploadProgress = null;
       console.error('Error uploading home picture:', error);
       const recovered = await recoverOrRetryClientPhotoUpload(
         this.fns,
@@ -815,9 +840,12 @@ export class NewCycleRegisterComponent implements OnInit, OnDestroy {
         };
       } else {
         this.homePictureUrl = previousPictureUrl;
-        alert("Impossible de charger la photo de la maison. Réessayez.");
+        this.homePictureUploadFailed = true;
+        this.data.logClientRegistrationError(error, 'home-photo', this.client.uid);
+        alert('L’envoi de la photo de la maison a échoué. Sélectionnez à nouveau la photo et attendez la fin de son envoi. Vos informations sont conservées.');
       }
     } finally {
+      this.photoProgressSubscription?.unsubscribe();
       URL.revokeObjectURL(localPreviewUrl);
       this.homePictureUploading = false;
     }
@@ -981,6 +1009,14 @@ export class NewCycleRegisterComponent implements OnInit, OnDestroy {
       : null;
   }
 
+  private refreshCreditEligibility(): void {
+    this.syncCreditEligibilityState();
+    this.maybeResetCreditScoreFromDormancy();
+    this.syncCreditEligibilityState();
+    this.maxLoanAmount = this.client?.creditScore !== undefined
+      ? this.compute.getMaxLendAmount(Number(this.client.creditScore)) : 400000;
+  }
+
   get shouldShowCreditEligibilityDate(): boolean {
     return (
       Number(this.client?.creditScore ?? 0) <= 0 &&
@@ -1037,14 +1073,14 @@ export class NewCycleRegisterComponent implements OnInit, OnDestroy {
   }
 
   /** If phone changed vs when the page loaded, push old phone into history (no dups) */
-  private ensurePhoneHistoryIfChanged(): void {
+  private ensurePhoneHistoryIfChanged(client: Client = this.client): void {
     const oldNorm = this.normalizePhone(this.originalPhoneNumberAtLoad);
-    const newNorm = this.normalizePhone(this.client?.phoneNumber);
+    const newNorm = this.normalizePhone(client?.phoneNumber);
 
     if (!oldNorm || !newNorm || oldNorm === newNorm) return;
 
-    const list = Array.isArray(this.client.previousPhoneNumbers)
-      ? [...this.client.previousPhoneNumbers]
+    const list = Array.isArray(client.previousPhoneNumbers)
+      ? [...client.previousPhoneNumbers]
       : [];
 
     const alreadyInList = list.some((p) => this.normalizePhone(p) === oldNorm);
@@ -1054,12 +1090,12 @@ export class NewCycleRegisterComponent implements OnInit, OnDestroy {
       list.push(this.originalPhoneNumberAtLoad);
     }
 
-    this.client.previousPhoneNumbers = list;
+    client.previousPhoneNumbers = list;
   }
 
-  private ensureHomePictureHistoryIfChanged(): void {
+  private ensureHomePictureHistoryIfChanged(client: Client = this.client): void {
     const oldPicture = this.originalHomePictureAtLoad;
-    const newPicture = this.client?.homePicture;
+    const newPicture = client?.homePicture;
     if (!oldPicture?.downloadURL || !newPicture?.downloadURL) return;
     if (
       oldPicture.downloadURL === newPicture.downloadURL ||
@@ -1068,8 +1104,8 @@ export class NewCycleRegisterComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const list = Array.isArray(this.client.previousHomePictures)
-      ? [...this.client.previousHomePictures]
+    const list = Array.isArray(client.previousHomePictures)
+      ? [...client.previousHomePictures]
       : [];
     const alreadyInList = list.some(
       (picture) =>
@@ -1092,6 +1128,6 @@ export class NewCycleRegisterComponent implements OnInit, OnDestroy {
       });
     }
 
-    this.client.previousHomePictures = list;
+    client.previousHomePictures = list;
   }
 }

@@ -4,6 +4,17 @@
   [firstName]="auth.currentUser.firstName"
   [path]="'home'"
 ></app-navbar>
+<div *ngIf="profilePhotoUpload.busy" role="status" aria-live="polite" class="mx-auto my-3 max-w-sm rounded-xl bg-emerald-50 p-3 text-center text-sm text-emerald-800">
+  {{ profilePhotoUpload.saving ? 'Enregistrement de la photo…' : 'Photo du client en cours d’envoi… Veuillez patienter.' }}
+  <span *ngIf="profilePhotoUpload.progress !== null">{{ profilePhotoUpload.progress }} %</span>
+  <progress max="100" [attr.value]="profilePhotoUpload.progress" aria-label="Envoi de la photo du client" class="mt-2 h-2 w-full accent-emerald-600"></progress>
+</div>
+<div *ngIf="isHomePictureUploading" role="status" aria-live="polite" class="mx-auto my-3 max-w-sm rounded-xl bg-emerald-50 p-3 text-center text-sm text-emerald-800">
+  {{ homePhotoUpload.saving ? 'Enregistrement de la photo maison…' : 'Photo de la maison en cours d’envoi… Veuillez patienter.' }}
+  <span *ngIf="homePhotoUpload.progress !== null">{{ homePhotoUpload.progress }} %</span>
+  <progress max="100" [attr.value]="homePhotoUpload.progress" aria-label="Envoi de la photo de la maison" class="mt-2 h-2 w-full accent-emerald-600"></progress>
+</div>
+
 
 <!-- === HERO HEADER === -->
 <header
@@ -40,9 +51,9 @@
       type="file"
       [id]="'putPicture'"
       class="hidden"
-      (change)="startUpload($any($event.target).files)"
+      accept="image/*" [disabled]="profilePhotoUpload.busy" (change)="startUpload($any($event.target).files)"
     />
-    <button
+    <button [disabled]="profilePhotoUpload.busy"
       (click)="onImageClick('putPicture')"
       type="button"
       class="inline-flex items-center justify-center rounded-full bg-green-600 px-6 py-3 text-sm font-medium text-white shadow hover:bg-green-700 focus:outline-none focus:ring-4 focus:ring-green-300 dark:focus:ring-green-800"
@@ -61,7 +72,7 @@
       type="file"
       id="changePicture"
       class="hidden"
-      (change)="startUpload($any($event.target).files)"
+      accept="image/*" [disabled]="profilePhotoUpload.busy" (change)="startUpload($any($event.target).files)"
     />
 
     <!-- circular preview – click opens full screen -->
@@ -73,7 +84,7 @@
     />
 
     <!-- tiny “edit” button sitting on the preview -->
-    <button
+    <button [disabled]="profilePhotoUpload.busy"
       (click)="onImageClick('changePicture')"
       type="button"
       class="absolute bottom-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white shadow hover:bg-black/80 focus:outline-none"

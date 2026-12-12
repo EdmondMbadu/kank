@@ -1,3 +1,4 @@
+import { RegistrationSubmission, registrationFailureMessage } from 'src/app/utils/registration-submission.util';
 import { Component, OnInit } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Client } from 'src/app/models/client';
@@ -19,6 +20,8 @@ export class RequestUpdateComponent implements OnInit {
   amountToPayDisplay: boolean = false;
   debtCycleDisplay: boolean = false;
   client = new Client();
+  private submission?: RegistrationSubmission;
+  isLoading = false;
   applicationFee: string = '';
   memberShipFee: string = '';
   savings: string = '';
@@ -52,7 +55,10 @@ export class RequestUpdateComponent implements OnInit {
 
   retrieveClient(): void {
     this.auth.getAllClients().subscribe((data: any) => {
-      this.client = data[Number(this.id)];
+      if (this.client?.uid) return;
+      const selected = data[Number(this.id)];
+      if (!selected?.uid) return;
+      this.client = JSON.parse(JSON.stringify(selected));
       if (!this.originalPhoneNumberCaptured) {
         this.originalPhoneNumber = this.client?.phoneNumber || '';
         this.originalPhoneNumberCaptured = true;
@@ -110,7 +116,9 @@ export class RequestUpdateComponent implements OnInit {
     }
   }
 
-  registerClientNewDebtCycle() {
+  async registerClientNewDebtCycle() {
+    if (this.isLoading) return;
+    if (this.submission) { await this.finishSubmission(); return; }
     let inputValid = this.data.numbersValid(
       ...[this.loanAmount, this.savings, this.applicationFee, this.memberShipFee]
         .filter((value) => this.hasValue(value))
@@ -139,60 +147,38 @@ export class RequestUpdateComponent implements OnInit {
         return;
       }
       this.ensurePhoneHistoryIfChanged();
-      this.setClientNewDebtCycleValues();
-      const shouldUpdateDailyMoneyRequests =
-        this.hasValue(this.client.requestAmount) &&
-        this.hasValue(this.client.requestDate) &&
-        (this.loanAmount !== this.originalLoanAmount ||
-          this.requestDate !== this.originalRequestDate);
-
-      this.data
-        .registerClientRequestUpdate(this.client)
-
-        .then(
-          (res: any) => {
-            this.router.navigate(['/register-portal/' + this.id]);
-          },
-          (err: any) => {
-            alert(
-              "Quelque chose s'est mal passé. Impossible de proceder avec le nouveau cycle!"
-            );
-          }
-        );
-      // .then(() => {
-      //   this.performance
-      //     .updateUserPerformance(this.client)
-      //     .then((res: any) => {
-      //       console.log('updated user info performance');
-      //     })
-      //     .catch((err: any) => {
-      //       console.log('error while updating performance');
-      //     });
-      // });
-
-      let date = this.time.todaysDateMonthDayYear();
-      if (shouldUpdateDailyMoneyRequests) {
-        this.data
-          .updateUserInfoForRegisterClientRequestUpdate(
-            this.client,
-            this.savings,
-            date,
-            this.originalLoanAmount
-          )
-          .then(
-            (res: any) => {
-              console.log('Informations utilisateur mises à jour avec succès');
-            },
-            (err: any) => {
-              alert(
-                "Quelque chose s'est mal passé. Impossible de proceder avec le nouveau cycle!"
-              );
-            }
-          );
-      }
-
-      this.resetFields();
+      const client: Client = JSON.parse(JSON.stringify(this.client));
+      this.setClientNewDebtCycleValues(client);
+      const changedRequest = this.hasValue(client.requestAmount) && this.hasValue(client.requestDate) &&
+        (client.requestAmount !== this.originalLoanAmount || client.requestDate !== this.originalRequestDate);
+      const savings = this.savings, date = this.time.todaysDateMonthDayYear();
+      const originalAmount = this.originalLoanAmount;
+      this.submission = new RegistrationSubmission([
+        { stage: 'save-client', save: () => this.data.registerClientRequestUpdate(client) },
+        ...(changedRequest ? [{ stage: 'save-totals' as const,
+          save: () => this.data.updateUserInfoForRegisterClientRequestUpdate(client, savings, date, originalAmount) }] : []),
+      ]);
+      await this.finishSubmission();
       return;
+    }
+  }
+
+  private async finishSubmission(): Promise<void> {
+    if (this.isLoading || !this.submission) return;
+    this.isLoading = true;
+    try {
+      await this.submission.run();
+      this.submission = undefined;
+      this.resetFields();
+      this.router.navigate(['/register-portal/' + this.id]);
+    } catch (error) {
+      const partial = !!this.submission?.completedSteps;
+      this.data.logClientRegistrationError(error, this.submission?.stage || 'save-client', this.client.uid);
+      if (!partial) this.submission = undefined;
+      console.error(error);
+      alert(registrationFailureMessage(error, partial));
+    } finally {
+      this.isLoading = false;
     }
   }
   findAgentWithId(id: string) {
@@ -211,22 +197,20 @@ export class RequestUpdateComponent implements OnInit {
     this.loanAmount = '';
     this.middleName = '';
   }
-  setClientNewDebtCycleValues() {
-    if (this.hasValue(this.requestDate) && this.isDateInputValue(this.requestDate)) {
-      this.requestDate = this.time.convertDateToMonthDayYear(this.requestDate);
-    }
+  setClientNewDebtCycleValues(client: Client = this.client) {
+    client.requestDate = this.hasValue(this.requestDate) && this.isDateInputValue(this.requestDate)
+      ? this.time.convertDateToMonthDayYear(this.requestDate) : this.requestDate;
 
     if (this.hasValue(this.savings)) {
-      this.client.savingsPayments = { [this.time.todaysDate()]: this.savings };
+      client.savingsPayments = { [this.time.todaysDate()]: this.savings };
     }
-    this.client.applicationFee = this.applicationFee;
-    this.client.middleName = this.middleName;
-    this.client.membershipFee = this.memberShipFee;
-    this.client.loanAmount = this.loanAmount;
-    this.client.requestAmount = this.loanAmount;
-    this.client.requestDate = this.requestDate;
-    this.client.auditConversationCycleStartedAt ||= this.client.dateOfRequest;
-    this.client.dateOfRequest = this.time.todaysDate();
+    client.applicationFee = this.applicationFee;
+    client.middleName = this.middleName;
+    client.membershipFee = this.memberShipFee;
+    client.loanAmount = this.loanAmount;
+    client.requestAmount = this.loanAmount;
+    client.auditConversationCycleStartedAt ||= client.dateOfRequest;
+    client.dateOfRequest = this.time.todaysDate();
   }
 
   private ensurePhoneHistoryIfChanged(): void {

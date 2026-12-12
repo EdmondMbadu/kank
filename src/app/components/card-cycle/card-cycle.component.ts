@@ -1,3 +1,4 @@
+import { RegistrationSubmission, registrationFailureMessage } from 'src/app/utils/registration-submission.util';
 import { Component, ElementRef, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { filter, Subject, take, takeUntil } from 'rxjs';
@@ -18,6 +19,7 @@ export class CardCycleComponent implements OnInit, OnDestroy {
   phoneInteracted = false;
   phoneIdentityError = '';
   isSubmitting = false;
+  private submission?: RegistrationSubmission;
   private readonly destroyed$ = new Subject<void>();
   private destroyed = false;
   @ViewChild('phoneInput') phoneInput?: ElementRef<HTMLInputElement>;
@@ -65,6 +67,7 @@ export class CardCycleComponent implements OnInit, OnDestroy {
 
   addNewCardClient() {
     if (this.isSubmitting) return;
+    if (this.submission) { void this.addClientAndNavigate(this.clientCard); return; }
     this.phoneIdentityError = '';
     this.phoneInteracted = true;
     if (!this.isPhoneNumberValid) {
@@ -97,30 +100,35 @@ export class CardCycleComponent implements OnInit, OnDestroy {
     if (this.isSubmitting) return;
     this.isSubmitting = true;
     try {
-      await this.auth.validateClientCardPhone(card, card.uid);
-      if (this.destroyed) return;
-      const conf = confirm(
-        `${card.firstName} ${card.middleName} ${card.lastName} va commencez a verser un montant de ${card.amountToPay} FC minimum pour sa carte. Voulez-vous quand même continuer ?`
-      );
-      if (!conf) return;
-      const addCardResult = await this.auth.startNewCardCycle(card);
-      // Proceed with the next operation only after the previous one has completed.
-      const updateInfoResult =
-        await this.data.updateUserInfoForNewCardCycleClient(card);
-      this.clientCard = card;
+      if (!this.submission) {
+        await this.auth.validateClientCardPhone(card, card.uid);
+        if (this.destroyed) return;
+        if (!confirm(`${card.firstName} ${card.middleName} ${card.lastName} va commencez a verser un montant de ${card.amountToPay} FC minimum pour sa carte. Voulez-vous quand même continuer ?`)) return;
+        this.submission = new RegistrationSubmission([
+          { stage: 'save-client', save: () => this.auth.startNewCardCycle(card) },
+          { stage: 'save-totals', save: async () => {
+            await this.data.updateUserInfoForNewCardCycleClient(card);
+            this.clientCard = card;
+          } },
+        ]);
+      }
+      await this.submission.run();
+      this.submission = undefined;
       console.log('Informations utilisateur cartes mises à jour avec succès');
       if (this.destroyed) return;
       this.router.navigate(['/client-portal-card/' + this.id]);
     } catch (err) {
       if (this.destroyed) return;
       if (err instanceof CardPhoneValidationError) {
+        if (!this.submission?.completedSteps) this.submission = undefined;
         this.phoneIdentityError = err.message;
         this.phoneInput?.nativeElement.focus();
         return;
       }
-      alert(
-        "Quelque chose s'est mal passé. Impossible de commencer un nouveau cycle de carte. Essayez encore"
-      );
+      const partial = !!this.submission?.completedSteps;
+      this.data.logClientRegistrationError(err, this.submission?.stage || 'save-client', card.uid);
+      if (!partial) this.submission = undefined;
+      alert(registrationFailureMessage(err, partial));
       console.log(err);
       return;
     } finally {

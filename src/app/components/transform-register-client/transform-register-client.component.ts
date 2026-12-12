@@ -1,3 +1,4 @@
+import { RegistrationSubmission, registrationFailureMessage } from 'src/app/utils/registration-submission.util';
 import { Component, OnInit } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Client } from 'src/app/models/client';
@@ -20,6 +21,7 @@ export class TransformRegisterClientComponent implements OnInit {
   amountToPayDisplay: boolean = false;
   debtCycleDisplay: boolean = false;
   client = new Client();
+  private submission?: RegistrationSubmission;
 
   loanAmount: string = '';
   payRange: string = '';
@@ -63,12 +65,16 @@ export class TransformRegisterClientComponent implements OnInit {
   retrieveClient(): void {
     this.auth.getAllClients().subscribe((data: any) => {
       this.allClients = data;
-      this.client = data[Number(this.id)];
       this.maxNumberOfClients = Number(this.auth.currentUser.maxNumberOfClients)
         ? Number(this.auth.currentUser.maxNumberOfClients)
         : this.data.generalMaxNumberOfClients;
       this.clientsWithDebts = this.data.findClientsWithDebts(data);
       this.numberOfCurrentClients = this.clientsWithDebts.length;
+
+      if (this.client?.uid) return;
+      const selected = data[Number(this.id)];
+      if (!selected?.uid) return;
+      this.client = JSON.parse(JSON.stringify(selected));
 
       this.client.debtCycle =
         this.client.debtCycle === undefined || this.client.debtCycle === '0'
@@ -106,6 +112,8 @@ export class TransformRegisterClientComponent implements OnInit {
   }
 
   initiateClientNewDebtCycle() {
+    if (this.isLoading) return;
+    if (this.submission) { this.showConfirmation = true; return; }
     let inputValid = this.data.numbersValid(this.loanAmount);
     if (
       this.loanAmount === '' ||
@@ -180,55 +188,40 @@ export class TransformRegisterClientComponent implements OnInit {
   proceed() {
     this.toggle('showConfirmation');
   }
-  submitFullClient() {
+  async submitFullClient() {
+    if (this.isLoading) return;
     if (!this.isConfirmed) {
       alert('Veuillez confirmer que vous avez respecté toutes les règles.');
       return;
     }
-    this.toggle('isLoading');
-    this.setClientNewDebtCycleValues();
-    let employee = this.findAgentWithId(this.client.agent!);
-
-    this.data
-      .transformRegisterClientToFullClient(this.client)
-
-      .then(
-        (res: any) => {
-          this.router.navigate(['/client-portal/' + this.id]);
-        },
-        (err: any) => {
-          alert(
-            "Quelque chose s'est mal passé. Impossible de proceder avec le nouveau cycle!"
-          );
-        }
-      )
-      .then(() => {
-        if (this.client.uid !== undefined && employee !== null) {
-          employee?.clients?.push(this.client.uid);
-          employee.clients = employee?.clients!.filter(
-            (item, index) => employee!.clients!.indexOf(item) === index
-          );
-        }
-        this.data.updateEmployeeInfoForClientAgentAssignment(employee!);
-      });
-
-    let date = this.time.todaysDateMonthDayYear();
-    this.data
-      .updateUserInforForRegisterClientToFullClient(this.client, date)
-      .then(
-        (res: any) => {
-          console.log('Informations utilisateur mises à jour avec succès');
-        },
-
-        (err: any) => {
-          alert(
-            "Quelque chose s'est mal passé. Impossible de proceder avec le nouveau cycle!"
-          );
-        }
-      );
-
-    this.resetFields();
-    return;
+    if (!this.submission) {
+      const client: Client = JSON.parse(JSON.stringify(this.client));
+      this.setClientNewDebtCycleValues(client);
+      const employee = this.findAgentWithId(client.agent!);
+      if (!employee) { alert('Veuillez sélectionner un agent valide.'); return; }
+      const assigned = { ...employee, clients: [...new Set([...(employee.clients || []), client.uid!])] };
+      const date = this.time.todaysDateMonthDayYear();
+      this.submission = new RegistrationSubmission([
+        { stage: 'save-client', save: () => this.data.transformRegisterClientToFullClient(client) },
+        { stage: 'assign-agent', save: () => this.data.updateEmployeeInfoForClientAgentAssignment(assigned) },
+        { stage: 'save-totals', save: () => this.data.updateUserInforForRegisterClientToFullClient(client, date) },
+      ]);
+    }
+    this.isLoading = true;
+    try {
+      await this.submission.run();
+      this.submission = undefined;
+      this.showConfirmation = false;
+      this.isConfirmed = false;
+      this.resetFields();
+      this.router.navigate(['/client-portal/' + this.id]);
+    } catch (error) {
+      const partial = !!this.submission?.completedSteps;
+      this.data.logClientRegistrationError(error, this.submission?.stage || 'save-client', this.client.uid);
+      if (!partial) this.submission = undefined;
+      console.error(error);
+      alert(registrationFailureMessage(error, partial));
+    } finally { this.isLoading = false; }
   }
 
   async resetClientsAndEmployees() {
@@ -306,14 +299,14 @@ export class TransformRegisterClientComponent implements OnInit {
     this.amountToPay = '';
     this.interestRate = '';
   }
-  setClientNewDebtCycleValues() {
-    this.client.debtCycle =
-      this.client.debtCycle === undefined ? '1' : this.client.debtCycle;
-    this.client.amountToPay = this.amountToPay;
-    this.client.loanAmount = this.loanAmount;
-    this.client.paymentPeriodRange = this.payRange;
-    this.client.debtCycleStartDate = this.debtCycleStartDate;
-    this.client.debtCycleEndDate = this.debtCycleEndDate;
-    this.client.interestRate = this.interestRate;
+  setClientNewDebtCycleValues(client: Client = this.client) {
+    client.debtCycle =
+      client.debtCycle === undefined ? '1' : client.debtCycle;
+    client.amountToPay = this.amountToPay;
+    client.loanAmount = this.loanAmount;
+    client.paymentPeriodRange = this.payRange;
+    client.debtCycleStartDate = this.debtCycleStartDate;
+    client.debtCycleEndDate = this.debtCycleEndDate;
+    client.interestRate = this.interestRate;
   }
 }

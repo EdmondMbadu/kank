@@ -4,7 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { AngularFireFunctions } from '@angular/fire/compat/functions';
 import { AngularFireStorage } from '@angular/fire/compat/storage';
 import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
-import { BehaviorSubject, of } from 'rxjs';
+import { BehaviorSubject, of, Subject } from 'rxjs';
 import { Client } from 'src/app/models/client';
 import { Employee } from 'src/app/models/employee';
 import { AuthService } from 'src/app/services/auth.service';
@@ -155,6 +155,7 @@ describe('NewCycleRegisterComponent', () => {
         {
           provide: DataService,
           useValue: {
+            logClientRegistrationError: jasmine.createSpy('logClientRegistrationError'),
             generalMaxNumberOfClients: 70,
             generalMaxNumberOfDaysToLend: 20,
             numbersValid: jasmine
@@ -677,4 +678,119 @@ describe('NewCycleRegisterComponent', () => {
         .moneyAvailabilityPolicySnapshot.openDays
     ).toBe(component.moneyAvailability.openDays);
   });
+  function deferred<T>() {
+    let resolve!: (value: T) => void, reject!: (error: unknown) => void;
+    const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+    return { promise, resolve, reject };
+  }
+
+  it('blocks both save buttons through a slow house-photo upload and URL finalization', async () => {
+    populateValidSubmissionFields('50000');
+    component.isConfirmed = true;
+    component.showConfirmation = true;
+    const upload = deferred<any>(), download = deferred<string>();
+    const progress = new Subject<number>();
+    const storage = TestBed.inject(AngularFireStorage) as any;
+    storage.upload = () => ({ then: upload.promise.then.bind(upload.promise), percentageChanges: () => progress.asObservable() });
+    spyOn(URL, 'createObjectURL').and.returnValue('blob:preview'); spyOn(URL, 'revokeObjectURL');
+    spyOn(window, 'alert');
+    const work = component.startHomePictureUpload({ item: () => new File(['photo'], 'home.jpg', { type: 'image/jpeg' }) } as any);
+    progress.next(50);
+    fixture.detectChanges();
+    expect(query<HTMLProgressElement>('progress').value).toBe(50);
+    expect(query<HTMLButtonElement>('.cycle-primary-button').disabled).toBeTrue();
+    expect(query<HTMLButtonElement>('.cycle-danger-button:not(.w-full)').disabled).toBeTrue();
+    component.registerClientNewDebtCycle();
+    await component.submitNewCycleRegistration();
+    expect(TestBed.inject(DataService).saveCurrentCycle).not.toHaveBeenCalled();
+    progress.next(100);
+    upload.resolve({ totalBytes: 5, ref: { getDownloadURL: () => download.promise } });
+    await Promise.resolve(); await Promise.resolve();
+    expect(component.homePictureUploading).toBeTrue();
+    download.resolve('https://example.test/home.jpg');
+    await work;
+    expect(component.homePictureUploading).toBeFalse();
+    expect(progress.observed).toBeFalse();
+    await component.submitNewCycleRegistration();
+    expect(TestBed.inject(DataService).registerNewDebtCycle).toHaveBeenCalledWith(jasmine.objectContaining({
+      homePicture: jasmine.objectContaining({ downloadURL: 'https://example.test/home.jpg' }), savings: '35000',
+    }));
+  });
+
+  for (const failing of ['saveCurrentCycle', 'registerNewDebtCycle', 'updateUserInfoForRegisterClientNewDebtCycleOfflineSafe']) {
+    it(`preserves fields and safely resumes after ${failing} fails`, async () => {
+      populateValidSubmissionFields('50000');
+      component.isConfirmed = true;
+      component.showConfirmation = true;
+      spyOn(window, 'alert'); spyOn(console, 'error');
+      const data = TestBed.inject(DataService) as any;
+      data[failing].and.rejectWith(new Error('offline'));
+      const date = component.requestDate;
+      await component.submitNewCycleRegistration();
+      expect(component.savings).toBe('15000');
+      expect(component.client.savings).toBe('20000');
+      expect(component.loanAmount).toBe('50000');
+      expect(component.requestDate).toBe(date);
+      expect(component.isLoading).toBeFalse();
+      expect(TestBed.inject(Router).navigate).not.toHaveBeenCalled();
+      data[failing].and.resolveTo();
+      await component.submitNewCycleRegistration();
+      expect(data.saveCurrentCycle).toHaveBeenCalledTimes(failing === 'saveCurrentCycle' ? 2 : 1);
+      expect(data.registerNewDebtCycle).toHaveBeenCalledTimes(failing === 'registerNewDebtCycle' ? 2 : 1);
+      const saved = data.registerNewDebtCycle.calls.mostRecent().args[0];
+      expect(saved.savings).toBe('35000');
+      expect(component.showConfirmation).toBeFalse();
+      expect(component.isConfirmed).toBeFalse();
+      expect(TestBed.inject(Router).navigate).toHaveBeenCalledTimes(1);
+    });
+  }
+
+  it('does not archive or save a second cycle on a double confirmation', async () => {
+    populateValidSubmissionFields('50000'); component.isConfirmed = true;
+    const pending = deferred<void>();
+    const data = TestBed.inject(DataService) as any;
+    data.saveCurrentCycle.and.returnValue(pending.promise);
+    const work = component.submitNewCycleRegistration();
+    await component.submitNewCycleRegistration();
+    expect(data.saveCurrentCycle).toHaveBeenCalledTimes(1);
+    pending.resolve(); await work;
+    expect(data.registerNewDebtCycle).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the old house photo after a failed replacement but requires retrying the selected replacement', async () => {
+    populateValidSubmissionFields('50000'); component.isConfirmed = true;
+    spyOn(window, 'alert'); spyOn(console, 'error');
+    spyOn(URL, 'createObjectURL').and.returnValue('blob:preview'); spyOn(URL, 'revokeObjectURL');
+    const storage = TestBed.inject(AngularFireStorage) as any;
+    storage.upload = jasmine.createSpy().and.rejectWith({ code: 'storage/unauthorized' });
+    const files = { item: () => new File(['home'], 'home.jpg', { type: 'image/jpeg' }) } as any;
+    await component.startHomePictureUpload(files);
+    expect(component.homePictureUploading).toBeFalse();
+    expect(component.client.homePicture?.downloadURL).toBe('https://example.com/home.jpg');
+    await component.submitNewCycleRegistration();
+    expect(TestBed.inject(DataService).saveCurrentCycle).not.toHaveBeenCalled();
+    storage.upload.and.resolveTo({ totalBytes: 4, ref: { getDownloadURL: async () => 'https://example.test/new-home.jpg' } });
+    await component.startHomePictureUpload(files);
+    await component.submitNewCycleRegistration();
+    expect(TestBed.inject(DataService).registerNewDebtCycle).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves edits, added savings and the photo preview when the client stream refreshes', () => {
+    const stream = new BehaviorSubject<any[]>([component.client]);
+    (TestBed.inject(AuthService).getAllClients as jasmine.Spy).and.returnValue(stream.asObservable());
+    component.homePictureUrl = 'blob:pending';
+    component.homePictureUploading = true;
+    component.savings = '15000';
+    component.client.firstName = 'Edited name';
+    component.retrieveClient();
+    (TestBed.inject(DataService).findClientsWithDebts as jasmine.Spy).and.returnValue([{}, {}]);
+    stream.next([{ uid: component.client.uid, firstName: 'Old server name' }]);
+    expect(component.numberOfCurrentClients).toBe(2);
+    expect(component.client.firstName).toBe('Edited name');
+    expect(component.savings).toBe('15000');
+    expect(component.homePictureUrl).toBe('blob:pending');
+    expect(component.homePictureUploading).toBeTrue();
+    stream.complete();
+  });
+
 });
