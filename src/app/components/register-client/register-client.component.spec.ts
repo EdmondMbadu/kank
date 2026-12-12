@@ -4,7 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { AngularFireFunctions } from '@angular/fire/compat/functions';
 import { AngularFireStorage } from '@angular/fire/compat/storage';
 import { Router } from '@angular/router';
-import { BehaviorSubject, of } from 'rxjs';
+import { BehaviorSubject, of, Subject } from 'rxjs';
 import { Client } from 'src/app/models/client';
 import { AuthService } from 'src/app/services/auth.service';
 import { DataService } from 'src/app/services/data.service';
@@ -94,6 +94,7 @@ describe('RegisterClientComponent', () => {
     component.requestDate = component.moneyAvailability.earliestDateIso;
     component.codeVerificationStatus = 'correct';
     component.url = 'https://example.com/avatar.jpg';
+    component.avatar = { downloadURL: component.url, path: 'clients-avatar/test' };
   }
 
   beforeEach(async () => {
@@ -143,6 +144,7 @@ describe('RegisterClientComponent', () => {
             updateUserInfoForRegisterClient: jasmine
               .createSpy('updateUserInfoForRegisterClient')
               .and.resolveTo(),
+            logClientRegistrationError: jasmine.createSpy('logClientRegistrationError'),
           },
         },
         {
@@ -550,5 +552,242 @@ describe('RegisterClientComponent', () => {
       auth.registerNewClient.calls.mostRecent().args[0]
         .moneyAvailabilityPolicySnapshot.openDays
     ).toBe(component.moneyAvailability.openDays);
+  });
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+    return { promise, resolve, reject };
+  }
+
+  function pendingUpload() {
+    const progress = new Subject<number | undefined>();
+    const upload = deferred<any>();
+    const download = deferred<string>();
+    const task = {
+      percentageChanges: () => progress.asObservable(),
+      then: upload.promise.then.bind(upload.promise),
+    };
+    const storage = TestBed.inject(AngularFireStorage) as any;
+    storage.upload = jasmine.createSpy('upload').and.returnValue(task);
+    const file = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' });
+    spyOn(URL, 'createObjectURL').and.returnValue('blob:pending-photo');
+    spyOn(URL, 'revokeObjectURL');
+    return {
+      progress, upload, download, storage,
+      files: { item: () => file } as unknown as FileList,
+      finishBytes: () => upload.resolve({
+        totalBytes: file.size,
+        ref: { getDownloadURL: () => download.promise },
+      }),
+    };
+  }
+
+  for (const profile of [true, false]) {
+    const kind = profile ? 'profile' : 'house';
+    it(`blocks both submission steps until the slow ${kind} upload and URL lookup finish`, async () => {
+      populateValidSubmissionFields('50 000');
+      const auth = TestBed.inject(AuthService) as any;
+      const alertSpy = spyOn(window, 'alert');
+      const pending = pendingUpload();
+      const work = profile
+        ? component.startUpload(pending.files)
+        : component.startHomePictureUpload(pending.files);
+
+      expect(profile ? component.avatar : component.homePictureAvatar).toBeNull();
+      expect(component.photosUploading).toBeTrue();
+      pending.progress.next(42);
+      component.showConfirmation = true;
+      component.isConfirmed = true;
+      fixture.detectChanges();
+      const progressBar = query<HTMLProgressElement>(`progress[aria-label="Envoi de la photo ${profile ? 'du client' : 'de la maison'}"]`);
+      expect(progressBar.value).toBe(42);
+      const submit = query<HTMLButtonElement>('.register-danger-button:not(.w-full)');
+      const confirm = query<HTMLButtonElement>('.register-primary-button');
+      expect(submit.disabled).toBeTrue();
+      expect(confirm.disabled).toBeTrue();
+      expect(normalizedText()).toContain('Veuillez patienter avant d’enregistrer');
+
+      component.showConfirmation = false;
+      component.addNewClient();
+      expect(component.showConfirmation).toBeFalse();
+      await component.submitRegistration();
+      expect(auth.registerNewClient).not.toHaveBeenCalled();
+      expect(alertSpy.calls.mostRecent().args[0]).toContain('encore en cours d’envoi');
+      expect(component.firstName).toBe('Sarah');
+
+      pending.progress.next(100);
+      pending.finishBytes();
+      await Promise.resolve();
+      await Promise.resolve();
+      fixture.detectChanges();
+      expect(component.photosUploading).toBeTrue();
+      expect(normalizedText()).toContain('Finalisation de la photo');
+      await component.submitRegistration();
+      expect(auth.registerNewClient).not.toHaveBeenCalled();
+
+      pending.download.resolve('https://example.test/uploaded.jpg');
+      await work;
+      fixture.detectChanges();
+      expect(component.photosUploading).toBeFalse();
+      expect(pending.progress.observed).toBeFalse();
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:pending-photo');
+      expect(submit.disabled).toBeFalse();
+      expect(normalizedText()).toContain(profile ? 'Photo du client prête.' : 'Photo de la maison prête.');
+      await component.submitRegistration();
+      expect(auth.registerNewClient).toHaveBeenCalledTimes(1);
+      expect(auth.registerNewClient.calls.mostRecent().args[0][profile ? 'profilePicture' : 'homePicture'].downloadURL)
+        .toBe('https://example.test/uploaded.jpg');
+      expect(component.showConfirmation).toBeFalse();
+      expect(component.isConfirmed).toBeFalse();
+      expect(component.avatar).toBeNull();
+      expect(component.homePictureAvatar).toBeNull();
+    });
+
+    it(`preserves the form after a failed ${kind} upload and requires a new successful photo`, async () => {
+      populateValidSubmissionFields('50 000');
+      spyOn(window, 'alert');
+      spyOn(console, 'error');
+      const pending = pendingUpload();
+      const work = profile ? component.startUpload(pending.files) : component.startHomePictureUpload(pending.files);
+      const error = { code: 'storage/unauthorized' };
+      pending.progress.error(error);
+      pending.upload.reject(error);
+      await work;
+      expect(component.photosUploading).toBeFalse();
+      expect(profile ? component.avatar : component.homePictureAvatar).toBeNull();
+      expect(component.firstName).toBe('Sarah');
+      expect(component.savings).toBe('20000');
+      expect(window.alert).toHaveBeenCalledWith(jasmine.stringMatching('Vos informations sont conservées'));
+      expect(TestBed.inject(DataService).logClientRegistrationError).toHaveBeenCalledWith(error, profile ? 'profile-photo' : 'home-photo');
+      component.isConfirmed = true;
+      await component.submitRegistration();
+      expect(TestBed.inject(AuthService).registerNewClient).not.toHaveBeenCalled();
+    });
+
+    it(`keeps registration blocked while the existing ${kind} photo recovery is pending`, async () => {
+      populateValidSubmissionFields('50 000');
+      spyOn(window, 'alert');
+      spyOn(console, 'error');
+      const pending = pendingUpload();
+      const recovery = new Subject<any>();
+      const functions = TestBed.inject(AngularFireFunctions) as any;
+      functions.httpsCallable.and.returnValue(() => recovery.asObservable());
+      const work = profile ? component.startUpload(pending.files) : component.startHomePictureUpload(pending.files);
+      const error = { code: 'storage/unknown' };
+      pending.progress.error(error);
+      pending.upload.reject(error);
+      // The thenable upload rejects before its recovery callable starts.
+      for (let tick = 0; tick < 5; tick++) await Promise.resolve();
+      expect(functions.httpsCallable).toHaveBeenCalledWith('recoverClientPhotoUpload');
+      expect(component.photosUploading).toBeTrue();
+      component.isConfirmed = true;
+      await component.submitRegistration();
+      expect(TestBed.inject(AuthService).registerNewClient).not.toHaveBeenCalled();
+      recovery.next({ exists: true, downloadURL: 'https://example.test/recovered.jpg', size: '5' });
+      recovery.complete();
+      await work;
+      expect(component.photosUploading).toBeFalse();
+      expect((profile ? component.avatar : component.homePictureAvatar).downloadURL)
+        .toBe('https://example.test/recovered.jpg');
+      expect(TestBed.inject(DataService).logClientRegistrationError).not.toHaveBeenCalled();
+    });
+  }
+
+  it('ignores repeated photo selection while the same upload is pending', async () => {
+    populateValidSubmissionFields('50 000');
+    const pending = pendingUpload();
+    const work = component.startUpload(pending.files);
+    await component.startUpload(pending.files);
+    const click = spyOn(query<HTMLInputElement>('#changePicture'), 'click');
+    component.onImageClick('changePicture');
+    expect(click).not.toHaveBeenCalled();
+    expect(pending.storage.upload).toHaveBeenCalledTimes(1);
+    pending.finishBytes();
+    pending.download.resolve('https://example.test/photo.jpg');
+    await work;
+  });
+
+  it('keeps saving visible, ignores double submissions and writes the normal payload once', async () => {
+    populateValidSubmissionFields('50 000');
+    component.isConfirmed = true;
+    component.showConfirmation = true;
+    const auth = TestBed.inject(AuthService) as any;
+    const saving = deferred<void>();
+    auth.registerNewClient.and.returnValue(saving.promise);
+    const work = component.submitRegistration();
+    fixture.detectChanges();
+    const overlay = query<HTMLElement>('.fixed.flex.items-center');
+    expect(overlay.className).toContain('z-[60]');
+    expect(normalizedText()).toContain('Enregistrement…');
+    expect(query<HTMLButtonElement>('.register-primary-button').disabled).toBeTrue();
+    await component.submitRegistration();
+    expect(auth.registerNewClient).toHaveBeenCalledTimes(1);
+    saving.resolve();
+    await work;
+    expect(TestBed.inject(DataService).updateUserInfoForRegisterClient).toHaveBeenCalledOnceWith(
+      jasmine.objectContaining({ firstName: 'Sarah', savings: '20000', applicationFee: '5000', membershipFee: '10000', loanAmount: '50 000' }),
+      '3-20-2026'
+    );
+    expect(TestBed.inject(Router).navigate).toHaveBeenCalledOnceWith(['info-register']);
+    expect(component.isLoading).toBeFalse();
+  });
+
+  it('preserves identity, photos and the ISO date after a save failure, then retries successfully', async () => {
+    populateValidSubmissionFields('50 000');
+    const auth = TestBed.inject(AuthService) as any;
+    const data = TestBed.inject(DataService) as any;
+    const originalDate = component.requestDate;
+    spyOn(TestBed.inject(TimeService), 'convertDateToMonthDayYear').and.callFake((value: string) => {
+      const [year, month, day] = value.split('-');
+      return `${Number(month)}-${Number(day)}-${year}`;
+    });
+    const error = { code: 'unavailable', message: 'Connection interrupted' };
+    auth.registerNewClient.and.rejectWith(error);
+    spyOn(window, 'alert');
+    spyOn(console, 'error');
+    component.isConfirmed = true;
+    component.showConfirmation = true;
+    await component.submitRegistration();
+    expect(component.firstName).toBe('Sarah');
+    expect(component.savings).toBe('20000');
+    expect(component.avatar.downloadURL).toBe('https://example.com/avatar.jpg');
+    expect(component.homePictureAvatar.downloadURL).toBe('https://example.com/home.jpg');
+    expect(component.requestDate).toBe(originalDate);
+    expect(component.isLoading).toBeFalse();
+    expect(component.showConfirmation).toBeTrue();
+    expect(data.updateUserInfoForRegisterClient).not.toHaveBeenCalled();
+    expect(data.logClientRegistrationError).toHaveBeenCalledWith(error, 'save-client', undefined);
+    expect(window.alert).toHaveBeenCalledWith(jasmine.stringMatching('Vos informations et vos photos sont conservées'));
+    auth.registerNewClient.and.resolveTo();
+    await component.submitRegistration();
+    expect(auth.registerNewClient.calls.mostRecent().args[0].firstName).toBe('Sarah');
+    expect(data.updateUserInfoForRegisterClient).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries only the original totals after a partial save even if the saved request has consumed the budget', async () => {
+    populateValidSubmissionFields('50 000');
+    const auth = TestBed.inject(AuthService) as any;
+    const data = TestBed.inject(DataService) as any;
+    const error = { code: 'unavailable' };
+    data.updateUserInfoForRegisterClient.and.rejectWith(error);
+    spyOn(window, 'alert');
+    spyOn(console, 'error');
+    component.isConfirmed = true;
+    await component.submitRegistration();
+    expect(data.logClientRegistrationError).toHaveBeenCalledWith(error, 'save-totals', undefined);
+    expect(window.alert).toHaveBeenCalledWith(jasmine.stringMatching('sans créer un deuxième client'));
+    const savedPayload = data.updateUserInfoForRegisterClient.calls.mostRecent().args[0];
+    auth.currentUser.monthBudget = '0';
+    component.firstName = 'Changed after save';
+    component.addNewClient();
+    expect(component.showConfirmation).toBeTrue();
+    data.updateUserInfoForRegisterClient.and.resolveTo();
+    await component.submitRegistration();
+    expect(auth.registerNewClient).toHaveBeenCalledTimes(1);
+    expect(data.updateUserInfoForRegisterClient).toHaveBeenCalledTimes(2);
+    expect(data.updateUserInfoForRegisterClient.calls.mostRecent().args).toEqual([savedPayload, '3-20-2026']);
+    expect(savedPayload.firstName).toBe('Sarah');
   });
 });

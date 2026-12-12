@@ -1,6 +1,6 @@
 import { Component, OnDestroy, OnInit } from '@angular/core';
 import { AngularFireFunctions } from '@angular/fire/compat/functions';
-import { AngularFireStorage } from '@angular/fire/compat/storage';
+import { AngularFireStorage, AngularFireUploadTask } from '@angular/fire/compat/storage';
 import { Router } from '@angular/router';
 import { Client } from 'src/app/models/client';
 import { Employee } from 'src/app/models/employee';
@@ -130,6 +130,7 @@ export class RegisterClientComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.moneyPolicySubscription?.unsubscribe();
+    this.photoProgressSubscriptions.unsubscribe();
   }
   employees: Employee[] = [];
   maxNumberOfClients: number = 0;
@@ -199,9 +200,41 @@ export class RegisterClientComponent implements OnInit, OnDestroy {
   isLoading: boolean = false;
   url: string = '';
   avatar: any;
+  profilePictureUploading = false;
+  profileUploadProgress: number | null = null;
   homePictureUrl: string = '';
   homePictureAvatar: any;
   homePictureUploading: boolean = false;
+  homeUploadProgress: number | null = null;
+  private readonly photoProgressSubscriptions = new Subscription();
+  // Once the client write succeeds, retries must only finish the totals write.
+  private pendingRegistration?: { client: Client; date: string };
+
+  get photosUploading(): boolean {
+    return this.profilePictureUploading || this.homePictureUploading;
+  }
+
+  get photoUploadMessage(): string {
+    return this.profilePictureUploading
+      ? 'La photo du client est encore en cours d’envoi. Veuillez patienter avant d’enregistrer.'
+      : 'La photo de la maison est encore en cours d’envoi. Veuillez patienter avant d’enregistrer.';
+  }
+
+  private registrationPhotosReady(): boolean {
+    if (this.photosUploading) {
+      alert(this.photoUploadMessage);
+      return false;
+    }
+    if (!this.avatar?.downloadURL) {
+      alert('Veuillez ajouter une photo de profil du client et attendre la fin de son envoi.');
+      return false;
+    }
+    if (!this.homePictureAvatar?.downloadURL) {
+      alert('Veuillez ajouter une photo de la maison et attendre la fin de son envoi.');
+      return false;
+    }
+    return true;
+  }
   /** ---------- 1.  DUPLICATE‑NAME HELPERS  ---------- */
   private norm = (s: string | undefined) => (s ?? '').trim().toLowerCase();
 
@@ -216,6 +249,12 @@ export class RegisterClientComponent implements OnInit, OnDestroy {
   }
 
   addNewClient() {
+    if (this.isLoading) return;
+    if (this.pendingRegistration) {
+      this.showConfirmation = true;
+      return;
+    }
+    if (!this.registrationPhotosReady()) return;
     if (!this.moneyPolicyLoaded) {
       alert(
         'La règle de disponibilité est encore en cours de chargement. Réessayez dans un instant.'
@@ -387,7 +426,7 @@ export class RegisterClientComponent implements OnInit, OnDestroy {
     this.toggle('showConfirmation');
   }
   async submitRegistration() {
-    let date = this.time.todaysDateMonthDayYear();
+    if (this.isLoading) return;
     if (!this.isConfirmed) {
       alert('Veuillez confirmer que vous avez respecté toutes les règles.');
       return;
@@ -399,38 +438,48 @@ export class RegisterClientComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const normalizedLoanAmount = coerceToNumber(this.loanAmount);
-    if (
-      normalizedLoanAmount === null ||
-      !this.validateLoanBudget(normalizedLoanAmount)
-    ) {
-      return;
+    if (!this.pendingRegistration) {
+      if (!this.registrationPhotosReady()) return;
+      const normalizedLoanAmount = coerceToNumber(this.loanAmount);
+      if (
+        normalizedLoanAmount === null ||
+        !this.validateLoanBudget(normalizedLoanAmount)
+      ) return;
     }
 
-    this.refreshMoneyAvailability();
-    this.toggle('isLoading');
-
-    this.setNewClientValues();
-    const creditworthinessScore = this.calculateCreditworthiness();
-    console.log(`Creditworthiness Score: ${creditworthinessScore}%`);
-
-    /** ✨ deep copy so later mutations don’t touch Firestore data */
-    const payload: Client = JSON.parse(JSON.stringify(this.client));
-
+    this.isLoading = true;
     try {
-      await this.auth.registerNewClient(payload);
+      if (!this.pendingRegistration) {
+        this.refreshMoneyAvailability();
+        this.setNewClientValues();
+        const payload: Client = JSON.parse(JSON.stringify(this.client));
+        const date = this.time.todaysDateMonthDayYear();
+        await this.auth.registerNewClient(payload);
+        this.pendingRegistration = { client: payload, date };
+      }
       await this.data.updateUserInfoForRegisterClient(
-        payload,
-        this.time.todaysDateMonthDayYear()
+        this.pendingRegistration.client,
+        this.pendingRegistration.date
       );
-
+      this.pendingRegistration = undefined;
+      this.showConfirmation = false;
+      this.isConfirmed = false;
+      this.resetFields();
       this.router.navigate(['info-register']);
     } catch (err) {
-      alert("Impossible d'ajouter un nouveau client !");
+      const stage = this.pendingRegistration ? 'save-totals' : 'save-client';
+      this.data.logClientRegistrationError(err, stage, this.auth.clientId);
+      if (this.pendingRegistration) {
+        alert('Le client est enregistré, mais la mise à jour des totaux a échoué. Appuyez à nouveau sur Enregistrer pour terminer sans créer un deuxième client.');
+      } else {
+        const code = String((err as { code?: string })?.code || '');
+        alert(code.includes('permission-denied') || code.includes('unauthenticated')
+          ? 'L’enregistrement a été refusé. Vérifiez votre accès avec le responsable. Vos informations sont conservées.'
+          : 'L’enregistrement du client a échoué. Vérifiez votre connexion et réessayez. Vos informations et vos photos sont conservées.');
+      }
       console.error(err);
     } finally {
       this.isLoading = false;
-      this.resetFields(); // safe to reset now
     }
   }
 
@@ -576,13 +625,17 @@ export class RegisterClientComponent implements OnInit, OnDestroy {
     this.requestDate = this.moneyAvailability.earliestDateIso;
     this.birthDate = '';
     this.age = null;
+    this.url = '';
+    this.avatar = null;
+    this.profilePictureUploading = false;
+    this.profileUploadProgress = null;
     this.homePictureUrl = '';
     this.homePictureAvatar = null;
     this.homePictureUploading = false;
+    this.homeUploadProgress = null;
   }
   setNewClientValues() {
     this.syncProfessionFromProductService();
-    this.requestDate = this.time.convertDateToMonthDayYear(this.requestDate);
 
     this.client.firstName = this.firstName;
     this.client.lastName = this.lastName;
@@ -602,7 +655,7 @@ export class RegisterClientComponent implements OnInit, OnDestroy {
     this.client.savings = this.savings;
     this.client.loanAmount = this.loanAmount;
     this.client.requestAmount = this.loanAmount;
-    this.client.requestDate = this.requestDate;
+    this.client.requestDate = this.time.convertDateToMonthDayYear(this.requestDate);
     this.client.moneyAvailabilityMinimumDate =
       this.moneyAvailability.earliestDateIso;
     this.client.moneyAvailabilityPolicySnapshot =
@@ -799,8 +852,25 @@ export class RegisterClientComponent implements OnInit, OnDestroy {
     this[property] = !this[property];
   }
   onImageClick(id: string): void {
+    if (this.isLoading || this.pendingRegistration ||
+        (id.includes('HomePicture') ? this.homePictureUploading : this.profilePictureUploading)) return;
     const fileInput = document.getElementById(id) as HTMLInputElement;
     fileInput.click();
+  }
+
+  private trackPhotoProgress(task: AngularFireUploadTask, profile: boolean): Subscription | undefined {
+    const subscription = task.percentageChanges?.().subscribe({
+      next: (percentage) => {
+        const progress = typeof percentage === 'number' && Number.isFinite(percentage)
+          ? Math.min(100, Math.max(0, Math.round(percentage))) : null;
+        if (profile) this.profileUploadProgress = progress;
+        else this.homeUploadProgress = progress;
+      },
+      // The awaited upload handles failures and the existing recovery flow.
+      error: () => {},
+    });
+    if (subscription) this.photoProgressSubscriptions.add(subscription);
+    return subscription;
   }
   private buildPreciseHomeAddress(): string {
     const number = this.homeNumber.trim();
@@ -811,6 +881,7 @@ export class RegisterClientComponent implements OnInit, OnDestroy {
   }
 
   async startHomePictureUpload(event: FileList) {
+    if (this.homePictureUploading || this.isLoading || this.pendingRegistration) return;
     const file = event?.item(0);
 
     if (file?.type.split('/')[0] !== 'image') {
@@ -828,11 +899,15 @@ export class RegisterClientComponent implements OnInit, OnDestroy {
     this.homePictureUrl = localPreviewUrl;
     this.homePictureAvatar = null;
     this.homePictureUploading = true;
+    this.homeUploadProgress = null;
     const uniqueSuffix = Date.now();
     const path = `clients-home/${this.firstName}-${this.middleName}-${this.lastName}-${uniqueSuffix}`;
 
+    let progressSubscription: Subscription | undefined;
     try {
-      const uploadTask = await this.storage.upload(path, file);
+      const task = this.storage.upload(path, file);
+      progressSubscription = this.trackPhotoProgress(task, false);
+      const uploadTask = await task;
       const downloadURL = await uploadTask.ref.getDownloadURL();
       this.homePictureUrl = downloadURL;
       this.homePictureAvatar = {
@@ -841,6 +916,7 @@ export class RegisterClientComponent implements OnInit, OnDestroy {
         size: uploadTask.totalBytes.toString(),
       };
     } catch (error) {
+      this.homeUploadProgress = null;
       console.error('Error uploading home picture:', error);
       const recovered = await recoverOrRetryClientPhotoUpload(
         this.fns,
@@ -860,18 +936,19 @@ export class RegisterClientComponent implements OnInit, OnDestroy {
       } else {
         this.homePictureUrl = '';
         this.homePictureAvatar = null;
-        alert("Impossible de charger la photo de la maison. Réessayez.");
+        this.data.logClientRegistrationError(error, 'home-photo');
+        alert('L’envoi de la photo de la maison a échoué. Vérifiez votre connexion et sélectionnez à nouveau la photo. Vos informations sont conservées.');
       }
     } finally {
+      progressSubscription?.unsubscribe();
       URL.revokeObjectURL(localPreviewUrl);
       this.homePictureUploading = false;
     }
   }
 
   async startUpload(event: FileList) {
-    console.log('current employee', this.client);
+    if (this.profilePictureUploading || this.isLoading || this.pendingRegistration) return;
     const file = event?.item(0);
-    console.log(' current file data', file);
 
     if (file?.type.split('/')[0] !== 'image') {
       console.log('unsupported file type');
@@ -889,16 +966,17 @@ export class RegisterClientComponent implements OnInit, OnDestroy {
     const path = `clients-avatar/${this.firstName}-${this.middleName}-${this.lastName}-${uniqueSuffix}`;
     const localPreviewUrl = URL.createObjectURL(file);
     this.url = localPreviewUrl;
+    this.avatar = null;
+    this.profilePictureUploading = true;
+    this.profileUploadProgress = null;
 
     // the main task
-    console.log('the path', path);
-
+    let progressSubscription: Subscription | undefined;
     try {
-      // this.task = await this.storage.upload(path, file);
-      const uploadTask = await this.storage.upload(path, file);
+      const task = this.storage.upload(path, file);
+      progressSubscription = this.trackPhotoProgress(task, true);
+      const uploadTask = await task;
       this.url = await uploadTask.ref.getDownloadURL();
-      uploadTask.totalBytes;
-      // console.log('the download url', this.url);
       const avatar = {
         path: path,
         downloadURL: this.url,
@@ -907,6 +985,7 @@ export class RegisterClientComponent implements OnInit, OnDestroy {
 
       this.avatar = avatar;
     } catch (error) {
+      this.profileUploadProgress = null;
       console.error('Error uploading client profile picture:', error);
       const recovered = await recoverOrRetryClientPhotoUpload(
         this.fns,
@@ -926,17 +1005,14 @@ export class RegisterClientComponent implements OnInit, OnDestroy {
       } else {
         this.url = '';
         this.avatar = null;
-        alert('Impossible de charger la photo du profil. Réessayez.');
+        this.data.logClientRegistrationError(error, 'profile-photo');
+        alert('L’envoi de la photo du client a échoué. Vérifiez votre connexion et sélectionnez à nouveau la photo. Vos informations sont conservées.');
       }
     } finally {
+      progressSubscription?.unsubscribe();
       URL.revokeObjectURL(localPreviewUrl);
+      this.profilePictureUploading = false;
     }
-    // try {
-    // await this.data.updateClientPictureData(this.client, avatar);
-    // } catch (error) {
-    //   console.error('Error updating employee picture:', error);
-    // }
-    // this.router.navigate(['/home']);
   }
   sendMyVerificationCode() {
     const phoneNumber = this.phoneNumber;

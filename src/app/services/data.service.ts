@@ -85,6 +85,9 @@ export type InvestigationMediaErrorStage =
   | 'save-feedback'
   | 'save-audit';
 
+export type ClientRegistrationErrorStage =
+  | 'profile-photo' | 'home-photo' | 'save-client' | 'save-totals';
+
 export type AttendancePhotoVerificationVerdict = 'clear' | 'duplicate';
 
 export interface AttendancePhotoVerificationResult {
@@ -3728,11 +3731,25 @@ export class DataService {
     }, stage, file);
   }
 
+  logClientRegistrationError(
+    error: unknown,
+    stage: ClientRegistrationErrorStage,
+    clientId = ''
+  ): void {
+    this.logClientMediaError('client-registration', error, {
+      ownerId: this.auth.currentUser?.uid || '',
+      clientId,
+      dayKey: '',
+      investigatorId: '',
+      verifierName: '',
+    }, stage);
+  }
+
   private logClientMediaError(
     source: string,
     error: unknown,
     context: InvestigationMediaLogContext,
-    stage: InvestigationMediaErrorStage,
+    stage: InvestigationMediaErrorStage | ClientRegistrationErrorStage,
     file?: File,
     elapsedMs = 0
   ): void {

@@ -37,6 +37,21 @@ describe('investigation feedback media diagnostics', () => {
     expect(add).not.toHaveBeenCalled();
   });
 
+  it('records registration failure stages without client names, photos or credentials', () => {
+    const { service, add } = setup();
+    service.logClientRegistrationError({
+      code: 'unavailable', message: 'Failed https://example.test/photo?token=secret',
+    }, 'save-totals', 'new-client-id');
+    const record = add.calls.mostRecent().args[0];
+    expect(record).toEqual(jasmine.objectContaining({
+      source: 'client-registration', stage: 'save-totals',
+      clientId: 'new-client-id', ownerId: 'signed-in-site',
+      errorCode: 'unavailable', createdAt: jasmine.any(Date),
+    }));
+    expect(JSON.stringify(record)).not.toContain('secret');
+    expect(record.errorMessage).toContain('[URL removed]');
+  });
+
   it('records the failing upload stage with investigator and file metadata', async () => {
     const { service, storage, collection, add } = setup();
     const original = { code: 'storage/retry-limit-exceeded', message: 'Timed out' };
