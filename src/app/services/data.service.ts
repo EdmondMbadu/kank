@@ -40,7 +40,7 @@ import {
   recoverClientPhotoUpload,
   uploadClientPhotoThroughServer,
 } from '../utils/client-photo-recovery.util';
-import { isActivelyFollowedClient } from '../utils/active-followed-client.util';
+import { canAssignUnassignedClient, isActivelyFollowedClient } from '../utils/active-followed-client.util';
 import { emptyAuditConversationAudioFields } from '../utils/audit-conversation-audio.util';
 import { coerceToNumber } from '../utils/number-utils';
 import {
@@ -1584,6 +1584,41 @@ export class DataService {
     }
 
     return shuffled.slice(0, count);
+  }
+
+  async assignUnassignedClients(
+    targetId: string,
+    clientIds: string[],
+    scope: 'current' | 'all'
+  ): Promise<number> {
+    const owner = this.auth.currentUser?.uid;
+    const ids = [...new Set(clientIds)];
+    if (!this.auth.isAdmin || !owner || !targetId || targetId.includes('/') ||
+        ids.some(id => !id || id.includes('/'))) {
+      throw new Error('Affectation non autorisée.');
+    }
+    if (!ids.length) return 0;
+
+    const target = this.afs.doc<Employee>(`users/${owner}/employees/${targetId}`).ref;
+    const refs = ids.map(id => this.afs.doc<Client>(`users/${owner}/clients/${id}`).ref);
+    // Read both sides on every retry. A concurrent assignment must win over
+    // a stale selection, and the employee list and agent must commit together.
+    return this.afs.firestore.runTransaction(async tx => {
+      const employee = (await tx.get(target)).data();
+      if (!employee) throw new Error('Employé introuvable.');
+      const snapshots = await Promise.all(refs.map(ref => tx.get(ref)));
+      const eligible = snapshots.filter(snapshot =>
+        canAssignUnassignedClient(snapshot.data(), scope)
+      );
+      if (!eligible.length) return 0;
+      const clients = new Set(employee.clients ?? employee.currentClients ?? []);
+      for (const snapshot of eligible) {
+        clients.add(snapshot.id);
+        tx.update(snapshot.ref, { agent: targetId });
+      }
+      tx.update(target, { clients: [...clients] });
+      return eligible.length;
+    });
   }
 
   /**

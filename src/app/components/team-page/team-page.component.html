@@ -351,7 +351,7 @@
 <!-- === RESET BUTTON === -->
 <div
   *ngIf="auth.isAdmin"
-  class="mx-auto mt-12 space-x-6 flex max-w-5xl justify-center px-4"
+  class="mx-auto mt-12 flex max-w-5xl flex-wrap justify-center gap-3 px-4"
 >
   <button
     (click)="resetClientsAndEmployees()"
@@ -379,6 +379,15 @@
       />
     </svg>
     Copier / Transférer des Clients
+  </button>
+  <button
+    *ngIf="unassignedIds.current.length"
+    type="button"
+    (click)="openTransferModal('assign')"
+    class="inline-flex items-center gap-2 rounded-full border border-emerald-600 px-5 py-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-950"
+  >
+    Clients sans agent
+    <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-900">{{ unassignedIds.current.length }}</span>
   </button>
 </div>
 
@@ -920,8 +929,12 @@
   *ngIf="transferModalVisible"
   class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
 >
-  <div
-    class="w-full max-w-3xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl dark:bg-gray-900"
+  <fieldset
+    [disabled]="isTransferring"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Gestion avancée des clients"
+    class="max-h-[92dvh] min-w-0 w-full max-w-3xl overflow-y-auto rounded-3xl bg-white p-4 shadow-2xl dark:bg-gray-900 sm:p-6"
   >
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <h2 class="text-xl font-semibold text-gray-900 dark:text-white">
@@ -936,13 +949,13 @@
       </button>
     </div>
 
-    <div class="mt-4 grid gap-2 text-sm font-medium text-gray-600 dark:text-gray-200 sm:grid-cols-2 lg:grid-cols-4">
+    <div class="mt-4 grid grid-cols-2 gap-2 text-sm font-medium text-gray-600 dark:text-gray-200 sm:grid-cols-5">
       <button
         type="button"
         (click)="setBulkTab('transfer')"
         [class.bg-emerald-100]="bulkAction.activeTab === 'transfer'"
         [class.text-emerald-800]="bulkAction.activeTab === 'transfer'"
-        class="rounded-2xl border border-gray-200 px-4 py-3 transition hover:border-emerald-300 hover:text-emerald-700 dark:border-gray-700"
+        class="rounded-2xl border border-gray-200 px-2 py-2 transition hover:border-emerald-300 hover:text-emerald-700 dark:border-gray-700"
       >
         Transférer (déplacer)
       </button>
@@ -951,7 +964,7 @@
         (click)="setBulkTab('copy')"
         [class.bg-emerald-100]="bulkAction.activeTab === 'copy'"
         [class.text-emerald-800]="bulkAction.activeTab === 'copy'"
-        class="rounded-2xl border border-gray-200 px-4 py-3 transition hover:border-emerald-300 hover:text-emerald-700 dark:border-gray-700"
+        class="rounded-2xl border border-gray-200 px-2 py-2 transition hover:border-emerald-300 hover:text-emerald-700 dark:border-gray-700"
       >
         Copier (dupliquer)
       </button>
@@ -960,7 +973,7 @@
         (click)="setBulkTab('swap')"
         [class.bg-emerald-100]="bulkAction.activeTab === 'swap'"
         [class.text-emerald-800]="bulkAction.activeTab === 'swap'"
-        class="rounded-2xl border border-gray-200 px-4 py-3 transition hover:border-emerald-300 hover:text-emerald-700 dark:border-gray-700"
+        class="rounded-2xl border border-gray-200 px-2 py-2 transition hover:border-emerald-300 hover:text-emerald-700 dark:border-gray-700"
       >
         Échanger (swap)
       </button>
@@ -969,9 +982,19 @@
         (click)="setBulkTab('duplicates')"
         [class.bg-emerald-100]="bulkAction.activeTab === 'duplicates'"
         [class.text-emerald-800]="bulkAction.activeTab === 'duplicates'"
-        class="rounded-2xl border border-gray-200 px-4 py-3 transition hover:border-emerald-300 hover:text-emerald-700 dark:border-gray-700"
+        class="rounded-2xl border border-gray-200 px-2 py-2 transition hover:border-emerald-300 hover:text-emerald-700 dark:border-gray-700"
       >
         Nettoyer les doublons
+      </button>
+      <button
+        type="button"
+        (click)="setBulkTab('assign')"
+        [attr.aria-pressed]="bulkAction.activeTab === 'assign'"
+        [class.bg-emerald-100]="bulkAction.activeTab === 'assign'"
+        [class.text-emerald-800]="bulkAction.activeTab === 'assign'"
+        class="col-span-2 rounded-2xl border border-gray-200 px-2 py-2 transition hover:border-emerald-300 hover:text-emerald-700 dark:border-gray-700 sm:col-span-1"
+      >
+        Sans agent ({{ unassignedIds[transferClientScope].length }})
       </button>
     </div>
 
@@ -979,6 +1002,10 @@
       class="mt-4 rounded-2xl bg-gray-50 p-4 text-sm text-gray-600 dark:bg-gray-800 dark:text-gray-300"
     >
       <ng-container [ngSwitch]="bulkAction.activeTab">
+        <p *ngSwitchCase="'assign'">
+          Affectez les clients sans agent à un employé. Il conserve ses clients actuels.
+          Les transferts en attente sont exclus.
+        </p>
         <p *ngSwitchCase="'transfer'">
           Déplace tous les clients sélectionnés de l'employé A vers l'employé B
           et met à jour l'agent responsable.
@@ -1060,8 +1087,8 @@
       </div>
     </div>
 
-    <div class="mt-6 grid gap-4 sm:grid-cols-2">
-      <label class="text-sm font-semibold text-gray-700 dark:text-gray-200">
+    <div class="mt-5 grid gap-4" [ngClass]="{'sm:grid-cols-2': bulkAction.activeTab !== 'assign'}">
+      <label *ngIf="bulkAction.activeTab !== 'assign'" class="min-w-0 text-sm font-semibold text-gray-700 dark:text-gray-200">
         Employé A (source)
         <select
           [(ngModel)]="transfer.sourceId"
@@ -1078,8 +1105,8 @@
         </select>
       </label>
 
-      <label class="text-sm font-semibold text-gray-700 dark:text-gray-200">
-        Employé B (cible)
+      <label class="min-w-0 text-sm font-semibold text-gray-700 dark:text-gray-200">
+        {{ bulkAction.activeTab === 'assign' ? 'Employé responsable' : 'Employé B (cible)' }}
         <select
           [(ngModel)]="transfer.targetId"
           (change)="onTargetChange()"
@@ -1096,7 +1123,32 @@
       </label>
     </div>
 
-    <div class="mt-4 text-sm text-gray-600 dark:text-gray-300">
+    <section *ngIf="bulkAction.activeTab === 'assign'" class="mt-4 rounded-2xl border border-gray-200 text-sm text-gray-800 dark:border-gray-700 dark:text-gray-100">
+      <ng-container *ngIf="unassignedIds[transferClientScope] as ids">
+        <div *ngIf="!ids.length" class="p-5 text-center">Aucun client sans agent dans cette sélection.</div>
+        <ng-container *ngIf="ids.length">
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-t-2xl bg-gray-50 px-4 py-3 dark:bg-gray-800">
+            <label class="flex cursor-pointer items-center gap-3 font-semibold">
+              <input #selectAll type="checkbox" class="accent-emerald-600"
+                [checked]="selectedUnassigned.size === ids.length"
+                [indeterminate]="selectedUnassigned.size > 0 && selectedUnassigned.size < ids.length"
+                (change)="selectAllUnassigned(selectAll.checked)" />
+              Tout sélectionner
+            </label>
+            <span aria-live="polite" class="text-xs font-medium">{{ selectedUnassigned.size }} sur {{ ids.length }} sélectionnés</span>
+          </div>
+          <div class="max-h-52 divide-y divide-gray-100 overflow-y-auto dark:divide-gray-800">
+            <label *ngFor="let id of ids" class="flex cursor-pointer items-center gap-3 px-4 py-2.5 hover:bg-emerald-50 dark:hover:bg-gray-800">
+              <input type="checkbox" class="accent-emerald-600"
+                [checked]="selectedUnassigned.has(id)" (change)="toggleUnassigned(id)" />
+              {{ getClientDisplayName(id) }}
+            </label>
+          </div>
+        </ng-container>
+      </ng-container>
+    </section>
+
+    <div *ngIf="bulkAction.activeTab !== 'assign'" class="mt-4 text-sm text-gray-600 dark:text-gray-300">
       <div>
         Clients chez A :
         <strong>{{ transfer.sourceClientCount }}</strong>
@@ -1248,14 +1300,12 @@
             stroke-width="4"
           />
         </svg>
-        {{
-          bulkAction.activeTab === 'swap'
-            ? 'Échanger'
-            : bulkAction.activeTab === 'copy'
-            ? 'Copier'
-            : 'Transférer'
-        }}
-        les clients
+        <ng-container *ngIf="bulkAction.activeTab === 'assign'; else employeeAction">
+          Affecter {{ selectedUnassigned.size }} client{{ selectedUnassigned.size === 1 ? '' : 's' }}
+        </ng-container>
+        <ng-template #employeeAction>
+          {{ bulkAction.activeTab === 'swap' ? 'Échanger' : bulkAction.activeTab === 'copy' ? 'Copier' : 'Transférer' }} les clients
+        </ng-template>
       </button>
     </div>
 
@@ -1326,7 +1376,7 @@
         Retirer les doublons
       </button>
     </div>
-  </div>
+  </fieldset>
 </div>
 
 <!-- === TROPHY MODAL === -->

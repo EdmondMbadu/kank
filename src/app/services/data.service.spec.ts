@@ -4,6 +4,62 @@ import { of } from 'rxjs';
 import { DataService } from './data.service';
 
 describe('DataService', () => {
+  describe('assignment without a source employee', () => {
+    function setup() {
+      const records = new Map<string, object>([
+        ['employees/B', { clients: ['existing', 'existing'] }],
+        ['clients/free', { debtLeft: '100', transferStatus: 'accepted' }],
+        ['clients/blank', { debtLeft: '50', agent: '  ' }],
+        ['clients/paid', { debtLeft: '0' }],
+        ['clients/pending', { debtLeft: '10', transferStatus: 'pending' }],
+        ['clients/claimed', { debtLeft: '10', agent: 'A' }],
+      ]);
+      const update = jasmine.createSpy('update');
+      const get = async (ref: string) => ({
+        id: ref.split('/').pop(), ref, data: () => records.get(ref),
+      });
+      const runTransaction = jasmine.createSpy('runTransaction').and.callFake(
+        (fn: any) => fn({ update, get })
+      );
+      const service: DataService = Object.create(DataService.prototype);
+      Object.assign(service, {
+        auth: { isAdmin: true, currentUser: { uid: 'site' } },
+        afs: { doc: (path: string) => ({ ref: path.replace('users/site/', '') }),
+          firestore: { runTransaction } },
+      });
+      return { service, update, runTransaction };
+    }
+
+    it('rechecks agent and scope and merges only eligible IDs in one transaction', async () => {
+      const { service, update, runTransaction } = setup();
+      const count = await service.assignUnassignedClients('B',
+        ['free', 'blank', 'free', 'paid', 'missing', 'pending', 'claimed'], 'current');
+      expect(count).toBe(2);
+      expect(runTransaction).toHaveBeenCalledTimes(1);
+      expect(update.calls.allArgs()).toEqual([
+        ['clients/free', { agent: 'B' }], ['clients/blank', { agent: 'B' }],
+        ['employees/B', { clients: ['existing', 'free', 'blank'] }],
+      ]);
+    });
+
+    it('allows historical clients only on request and skips pending and claimed clients', async () => {
+      const { service, update } = setup();
+      expect(await service.assignUnassignedClients('B', ['pending', 'claimed'], 'all')).toBe(0);
+      expect(update).not.toHaveBeenCalled();
+      expect(await service.assignUnassignedClients('B', ['paid'], 'all')).toBe(1);
+      expect(update).toHaveBeenCalledWith('clients/paid', { agent: 'B' });
+    });
+
+    it('does not write for a missing target or a non-admin', async () => {
+      const { service, update, runTransaction } = setup();
+      await expectAsync(service.assignUnassignedClients('missing', ['free'], 'current')).toBeRejected();
+      (service as any).auth.isAdmin = false;
+      await expectAsync(service.assignUnassignedClients('B', ['free'], 'current')).toBeRejected();
+      expect(runTransaction).toHaveBeenCalledTimes(1);
+      expect(update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('monthly salary preservation', () => {
     let stored: any;
     let transactionSet: jasmine.Spy;

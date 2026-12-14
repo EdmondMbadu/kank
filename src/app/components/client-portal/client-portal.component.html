@@ -2228,7 +2228,7 @@
 
     <!-- ==== CLIENT TRANSFER SECTION (Admin Only) ==== -->
     <div
-      *ngIf="auth.isAdmin"
+      *ngIf="auth.isAdmin && client?.transferStatus !== 'pending'"
       class="py-2 bg-gradient-to-br from-emerald-50 via-white to-teal-50 dark:from-slate-900 dark:via-slate-950 dark:to-slate-900/80"
     >
       <div class="max-w-5xl mx-auto px-4">
@@ -2292,11 +2292,10 @@
               </svg>
               <div>
                 <p class="font-semibold text-emerald-900 dark:text-emerald-200">
-                  Client transféré avec succès !
+                  Transfert en attente
                 </p>
                 <p class="text-sm text-emerald-700 dark:text-emerald-300 mt-1">
-                  Le client a été transféré vers la nouvelle localisation.
-                  L'agent devra être réassigné.
+                  La copie est disponible à destination. Le dossier original reste en place jusqu’à l’acceptation.
                 </p>
               </div>
             </div>
@@ -2417,7 +2416,7 @@
                       devra être réassigné à la nouvelle localisation
                     </li>
                     <li>
-                      Le client original reste dans sa localisation d'origine
+                      Le dossier original reste en place tant que le transfert est en attente.
                     </li>
                     <li>
                       Un nouvel identifiant unique sera généré pour le client
@@ -2428,13 +2427,20 @@
               </div>
             </div>
 
-            <!-- Action Button -->
+            <label *ngIf="auth.needsTransferWord" class="block text-sm dark:text-gray-200">
+              Confirmez le mot administrateur après le rechargement de la page
+              <input type="password" autocomplete="off" [(ngModel)]="transferWord"
+                [disabled]="clientTransferInProgress"
+                class="mt-2 block w-full rounded-lg border border-gray-300 p-3 dark:bg-gray-700" />
+            </label>
+
             <div class="flex justify-end">
               <button
                 type="button"
                 (click)="copyClientToLocation()"
                 [disabled]="
                   !selectedTargetLocationUserId ||
+                  (auth.needsTransferWord && !transferWord.trim()) ||
                   clientTransferInProgress ||
                   !client.uid
                 "

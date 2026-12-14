@@ -13,6 +13,9 @@ import { PerformanceService } from 'src/app/services/performance.service';
 import { TimeService } from 'src/app/services/time.service';
 import { combineLatest, Subject, takeUntil } from 'rxjs';
 import { FollowedClientRow } from './followed-clients-dialog.component';
+import { canAssignUnassignedClient } from 'src/app/utils/active-followed-client.util';
+
+type BulkTab = 'transfer' | 'copy' | 'swap' | 'duplicates' | 'assign';
 
 @Component({
   selector: 'app-team-page',
@@ -98,7 +101,7 @@ export class TeamPageComponent implements OnInit, OnDestroy {
   transferEmployeeScope: 'current' | 'all' = 'current';
   transferClientScope: 'current' | 'all' = 'current';
   bulkAction = {
-    activeTab: 'transfer' as 'transfer' | 'copy' | 'swap' | 'duplicates',
+    activeTab: 'transfer' as BulkTab,
     subset: 'all' as 'all' | 'count',
     count: null as number | null,
     randomize: true,
@@ -107,6 +110,8 @@ export class TeamPageComponent implements OnInit, OnDestroy {
     duplicatesLoading: false,
   };
   private clientDictionary: Record<string, Client> = {};
+  unassignedIds: Record<'current' | 'all', string[]> = { current: [], all: [] };
+  selectedUnassigned = new Set<string>();
   private currentClientIdsByAgent = new Map<string, string[]>();
   private allClientIdsByAgent = new Map<string, string[]>();
   private readonly destroy$ = new Subject<void>();
@@ -185,6 +190,7 @@ export class TeamPageComponent implements OnInit, OnDestroy {
   setTransferClientScope(scope: 'current' | 'all'): void {
     if (this.transferClientScope === scope) return;
     this.transferClientScope = scope;
+    if (this.bulkAction.activeTab === 'assign') this.selectAllUnassigned(true);
     this.refreshTransferCounts();
     this.bulkAction.duplicateIds = [];
   }
@@ -583,6 +589,19 @@ export class TeamPageComponent implements OnInit, OnDestroy {
       this.clientsWithDebts
     );
     this.agentClientMap = this.getAgentsWithClients();
+    const all = Object.keys(this.clientDictionary).filter(id =>
+      canAssignUnassignedClient(this.clientDictionary[id], 'all')
+    );
+    this.unassignedIds = {
+      all,
+      current: all.filter(id => canAssignUnassignedClient(this.clientDictionary[id], 'current')),
+    };
+    if (this.transferModalVisible && this.bulkAction.activeTab === 'assign') {
+      // Never add clients to a selection the administrator is already reviewing.
+      this.selectedUnassigned = new Set(
+        this.unassignedIds[this.transferClientScope].filter(id => this.selectedUnassigned.has(id))
+      );
+    }
   }
 
   private buildClientIdsByAgent(clients: Client[]): Map<string, string[]> {
@@ -835,7 +854,7 @@ export class TeamPageComponent implements OnInit, OnDestroy {
     }
   }
 
-  openTransferModal() {
+  openTransferModal(tab: 'transfer' | 'assign' = 'transfer') {
     this.transferModalVisible = true;
     this.transferEmployeeScope = this.employeeScope;
     this.transferClientScope = 'current';
@@ -854,6 +873,7 @@ export class TeamPageComponent implements OnInit, OnDestroy {
       duplicatesRemoveFrom: 'source',
       duplicatesLoading: false,
     };
+    if (tab === 'assign') this.setBulkTab(tab);
   }
 
   closeTransferModal() {
@@ -909,7 +929,15 @@ export class TeamPageComponent implements OnInit, OnDestroy {
     }
   }
 
-  setBulkTab(tab: 'transfer' | 'copy' | 'swap' | 'duplicates'): void {
+  setBulkTab(tab: BulkTab): void {
+    if (this.isTransferring || this.bulkAction.activeTab === tab) return;
+    if (tab === 'assign' || this.bulkAction.activeTab === 'assign') {
+      this.transfer.sourceId = null;
+      this.transfer.targetId = null;
+      this.transferClientScope = 'current';
+      this.refreshTransferCounts();
+      this.selectAllUnassigned(tab === 'assign');
+    }
     this.bulkAction.activeTab = tab;
     if (tab !== 'duplicates') {
       this.bulkAction.duplicateIds = [];
@@ -920,6 +948,14 @@ export class TeamPageComponent implements OnInit, OnDestroy {
     } else if (this.bulkAction.subset === 'count') {
       this.clampBulkCount();
     }
+  }
+
+  selectAllUnassigned(checked: boolean): void {
+    this.selectedUnassigned = new Set(checked ? this.unassignedIds[this.transferClientScope] : []);
+  }
+
+  toggleUnassigned(id: string): void {
+    if (!this.selectedUnassigned.delete(id)) this.selectedUnassigned.add(id);
   }
 
   setSubset(mode: 'all' | 'count'): void {
@@ -933,6 +969,11 @@ export class TeamPageComponent implements OnInit, OnDestroy {
   }
 
   canExecuteBulkAction(): boolean {
+    if (this.isTransferring) return false;
+    if (this.bulkAction.activeTab === 'assign') {
+      return this.auth.isAdmin && this.selectedUnassigned.size > 0 &&
+        !!this.transfer.targetId && this.transferEmployees.some(e => e.uid === this.transfer.targetId);
+    }
     return (
       !!this.transfer.sourceId &&
       !!this.transfer.targetId &&
@@ -946,11 +987,14 @@ export class TeamPageComponent implements OnInit, OnDestroy {
     );
   }
 
-  confirmBulkAction() {
+  async confirmBulkAction(): Promise<void> {
     if (!this.canExecuteBulkAction()) {
       return;
     }
 
+    if (this.bulkAction.activeTab === 'assign') {
+      return this.confirmAssignment();
+    }
     this.isTransferring = true;
     const { sourceId, targetId } = this.transfer;
     const sourceName = this.getEmployeeName(sourceId);
@@ -992,7 +1036,7 @@ export class TeamPageComponent implements OnInit, OnDestroy {
             });
     }
 
-    action
+    await action
       .then((result) => {
         this.isTransferring = false;
 
@@ -1020,6 +1064,26 @@ export class TeamPageComponent implements OnInit, OnDestroy {
           "Une erreur est survenue lors de l'opération. Réessayez dans un instant."
         );
       });
+  }
+
+  private async confirmAssignment(): Promise<void> {
+    const targetId = this.transfer.targetId!;
+    const name = this.getEmployeeName(targetId);
+    const ids = [...this.selectedUnassigned];
+    if (!confirm(`Affecter ${ids.length} client(s) sans agent à ${name} ?`)) return;
+    this.isTransferring = true;
+    try {
+      const count = await this.data.assignUnassignedClients(targetId, ids, this.transferClientScope);
+      const skipped = ids.length - count;
+      this.closeTransferModal();
+      alert(`${count} client(s) affecté(s) à ${name}.` +
+        (skipped ? ` ${skipped} dossier(s) ignoré(s) car leur situation a changé.` : ''));
+    } catch (error) {
+      console.error('Client assignment failed', error);
+      alert("Impossible d’affecter les clients. Vérifiez l’employé et réessayez.");
+    } finally {
+      this.isTransferring = false;
+    }
   }
 
   getClientDisplayName(id: string): string {

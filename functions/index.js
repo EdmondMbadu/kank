@@ -60,6 +60,10 @@ const atConfig = legacyRuntimeConfig.africastalking || {};
 const apiKey = atConfig.api_key || process.env.AFRICASTALKING_API_KEY || "";
 const username = atConfig.username || process.env.AFRICASTALKING_USERNAME || "";
 const db = admin.firestore();
+const {sendClientTransfer} = require("./client-transfer");
+
+exports.sendClientTransfer = functions.https.onCall((data, context) =>
+  sendClientTransfer(db, context.auth, data));
 
 // Capture one immutable portfolio closing per month. Historical screens read
 // this single aggregate document instead of scanning every client again.
@@ -3600,6 +3604,7 @@ exports.sendClientRegistrationSMS = functions.firestore
       }
       const beforeData = change.before.data() || {};
       const afterData = change.after.data() || {};
+      if (afterData.transferStatus === "pending") return null;
 
       // Check if we have *transitioned* to the register state
       const wasRegister = isRegisterState(beforeData);
@@ -5446,6 +5451,8 @@ exports.syncWhatsAppPhoneIndex = functions.firestore
       const {userId, clientId} = context.params;
       const after = change.after.exists ? change.after.data() : null;
       const before = change.before.exists ? change.before.data() : null;
+      // A proposal must not take the active location's WhatsApp routing.
+      if (after && after.transferStatus === "pending") return;
 
       if (!after) {
         if (before && before.phoneNumber) {
@@ -5499,6 +5506,7 @@ exports.backfillWhatsAppPhoneIndex = functions.https.onCall(async (data, context
     const clientsSnap = await db.collection(`users/${userId}/clients`).get();
     for (const clientDoc of clientsSnap.docs) {
       const clientData = clientDoc.data() || {};
+      if (clientData.transferStatus === "pending") continue;
       const phone = clientData.phoneNumber || "";
       if (!phone) continue;
       const key = phoneToIndexKey(phone);

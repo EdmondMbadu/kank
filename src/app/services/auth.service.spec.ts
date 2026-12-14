@@ -349,3 +349,48 @@ describe('AuthService card phone validation at save time', () => {
     expect(card.payments).toEqual({ '10-12-2026': '10000' });
   });
 });
+
+describe('AuthService client transfer', () => {
+  function setup() {
+    const send = jasmine.createSpy('send').and.returnValue(of({created: true}));
+    const httpsCallable = jasmine.createSpy('httpsCallable').and.returnValue(send);
+    const service = Object.assign(Object.create(AuthService.prototype), {
+      functions: {httpsCallable}, currentUser: {uid: 'source'},
+      lastRoleWord: 'word', isAdmninistrator: true,
+    });
+    return {service, send, httpsCallable};
+  }
+
+  it('offers only approved production destinations for the current source', async () => {
+    const {service} = setup();
+    const routes = {destinations: {source: ['target', 'test'], other: ['unlisted']}};
+    service.afs = {doc: () => ({valueChanges: () => of(routes)})};
+    service.getAllUsersInfo = () => of([
+      {uid: 'source', mode: 'production'}, {uid: 'target', mode: 'production'},
+      {uid: 'test', mode: 'testing'}, {uid: 'unlisted', mode: 'production'},
+    ]);
+    expect(await firstValueFrom(service.getTransferDestinations())).toEqual([
+      {uid: 'target', mode: 'production'},
+    ]);
+  });
+
+  it('sends only IDs and the sign-in word to the transfer function', async () => {
+    const {service, send, httpsCallable} = setup();
+    await service.copyClientToLocation('source', 'client', 'target');
+    expect(httpsCallable).toHaveBeenCalledOnceWith('sendClientTransfer');
+    expect(send).toHaveBeenCalledOnceWith({
+      sourceUserId: 'source', sourceClientId: 'client', targetUserId: 'target', adminWord: 'word',
+    });
+  });
+
+  it('requires administrator confirmation after a reload and rejects another source', async () => {
+    const {service, send} = setup();
+    service.lastRoleWord = '';
+    expect(service.needsTransferWord).toBeTrue();
+    await expectAsync(service.copyClientToLocation('source', 'client', 'target')).toBeRejected();
+    await expectAsync(service.copyClientToLocation('other', 'client', 'target', 'word')).toBeRejected();
+    expect(send).not.toHaveBeenCalled();
+    await service.copyClientToLocation('source', 'client', 'target', 'word');
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});

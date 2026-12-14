@@ -2450,6 +2450,7 @@ export class ClientPortalComponent {
   showClientTransferSection = false;
   allUsers: User[] = [];
   selectedTargetLocationUserId: string | null = null;
+  transferWord = '';
   clientTransferInProgress = false;
   clientTransferSuccess = false;
   clientTransferError = '';
@@ -2459,6 +2460,7 @@ export class ClientPortalComponent {
 
   toggleClientTransferSection(): void {
     this.showClientTransferSection = !this.showClientTransferSection;
+    this.transferWord = '';
     if (this.showClientTransferSection && this.allUsers.length === 0) {
       this.loadAllUsers();
     }
@@ -2469,8 +2471,9 @@ export class ClientPortalComponent {
   }
 
   private loadAllUsers(): void {
-    this.auth.getAllUsersInfo().subscribe((users: User[]) => {
+    this.auth.getTransferDestinations().subscribe((users: User[]) => {
       const list = users ?? [];
+      this.clientTransferError = list.length ? '' : 'Aucune destination autorisée pour cette localisation.';
       this.allUsers = list.slice().sort((a: User, b: User) => {
         const nameA = (
           a.firstName ||
@@ -2490,6 +2493,7 @@ export class ClientPortalComponent {
   }
 
   async copyClientToLocation(): Promise<void> {
+    if (this.clientTransferInProgress) return;
     if (!this.client?.uid) {
       alert('Client introuvable.');
       return;
@@ -2509,7 +2513,7 @@ export class ClientPortalComponent {
 
     if (
       !confirm(
-        `Êtes-vous sûr de vouloir transférer ce client (${this.client.firstName} ${this.client.lastName}) vers la nouvelle localisation ?\n\nL'agent associé ne sera pas transféré et devra être réassigné à la nouvelle localisation.`
+        `Êtes-vous sûr de vouloir transférer ce client (${this.client.firstName} ${this.client.lastName}) vers la nouvelle localisation ? Le dossier original reste sur place tant que le transfert est en attente.\n\nL'agent associé ne sera pas transféré et devra être réassigné à la nouvelle localisation.`
       )
     ) {
       return;
@@ -2523,7 +2527,8 @@ export class ClientPortalComponent {
       await this.auth.copyClientToLocation(
         this.currentLocationUserId,
         this.client.uid,
-        this.selectedTargetLocationUserId
+        this.selectedTargetLocationUserId,
+        this.transferWord
       );
 
       this.clientTransferSuccess = true;
@@ -2542,6 +2547,7 @@ export class ClientPortalComponent {
         "Une erreur s'est produite lors du transfert du client.";
       this.clientTransferSuccess = false;
     } finally {
+      this.transferWord = '';
       this.clientTransferInProgress = false;
     }
   }
@@ -2559,7 +2565,7 @@ export class ClientPortalComponent {
 
     if (
       !confirm(
-        `Êtes-vous sûr de vouloir accepter le transfert de ce client (${this.client.firstName} ${this.client.lastName}) ?`
+        `Êtes-vous sûr de vouloir accepter le transfert de ce client (${this.client.firstName} ${this.client.lastName}) ? Cette action supprime le dossier de la localisation d’origine.`
       )
     ) {
       return;

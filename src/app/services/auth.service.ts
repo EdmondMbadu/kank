@@ -1,4 +1,5 @@
 import { Injectable, inject } from '@angular/core';
+import { AngularFireFunctions } from '@angular/fire/compat/functions';
 import { AngularFireAuth } from '@angular/fire/compat/auth';
 import { Route, Router } from '@angular/router';
 import { Firestore, collectionData, collection } from '@angular/fire/firestore';
@@ -207,7 +208,8 @@ export class AuthService {
     private compute: ComputationService,
     private storage: AngularFireStorage,
     private firestoreV2: FirestoreV2CompatService,
-    private cardPhoneValidation: CardPhoneValidationService
+    private cardPhoneValidation: CardPhoneValidationService,
+    private functions: AngularFireFunctions
   ) {
     this.clientsRef$ = of(null);
     this.user$ = this.fireauth.authState.pipe(
@@ -1532,59 +1534,40 @@ export class AuthService {
     }
   }
 
-  /**
-   * Copy a client from one location (user) to another location.
-   * Excludes the agent field as it should be reassigned at the new location.
-   * @param sourceUserId - The user ID of the source location
-   * @param sourceClientId - The client ID to copy
-   * @param targetUserId - The user ID of the target location
-   */
+  getTransferDestinations(): Observable<User[]> {
+    const source = this.currentUser?.uid;
+    if (!this.isAdmin || !source) return of([]);
+    const routes = this.afs.doc<{ destinations: Record<string, string[]> }>(
+      `management/${CANONICAL_MANAGEMENT_DOCUMENT_ID}/permissions/clientTransfers`
+    ).valueChanges();
+    return combineLatest([routes, this.getAllUsersInfo()]).pipe(
+      take(1),
+      map(([settings, users]) => {
+        const allowed = settings?.destinations?.[source] || [];
+        return users.filter(user => user.uid && user.mode === 'production' &&
+          user.uid !== source && allowed.includes(user.uid));
+      })
+    );
+  }
+
+  // Reloads restore the role flag but not the word entered at login.
+  get needsTransferWord(): boolean {
+    return !this.lastRoleWord;
+  }
+
   async copyClientToLocation(
     sourceUserId: string,
     sourceClientId: string,
-    targetUserId: string
+    targetUserId: string,
+    enteredWord = ''
   ): Promise<void> {
-    // Get the source client
-    const sourceClientRef: AngularFirestoreDocument<Client> = this.afs.doc(
-      `users/${sourceUserId}/clients/${sourceClientId}`
-    );
-    const sourceClientDoc = await firstValueFrom(
-      sourceClientRef.valueChanges()
-    );
-
-    if (!sourceClientDoc) {
-      throw new Error('Client not found');
+    if (!this.isAdmin || !sourceUserId || sourceUserId !== this.currentUser?.uid) {
+      throw new Error('Accès administrateur requis pour cette localisation.');
     }
-
-    // Create a copy excluding agent and UI-only fields
-    const {
-      agent,
-      employee,
-      locationName,
-      ...clientData
-    } = sourceClientDoc as any;
-
-    // Generate new UID for the copied client
-    const newUid = this.afs.createId().toString();
-
-    // Create the new client at the target location
-    const targetClientRef: AngularFirestoreDocument<Client> = this.afs.doc(
-      `users/${targetUserId}/clients/${newUid}`
-    );
-
-    // Set the client data with a new UID, excluding agent
-    // Mark as pending transfer so the destination location can accept/reject
-    const copiedData: any = {
-      ...clientData,
-      uid: newUid,
-      globalClientId: clientData.globalClientId || sourceClientId,
-      transferStatus: 'pending',
-      transferSourceUserId: sourceUserId,
-      transferSourceClientId: sourceClientId,
-      // agent is excluded - will need to be assigned at the new location
-    };
-
-    return targetClientRef.set(copiedData, { merge: true });
+    const adminWord = this.lastRoleWord || enteredWord;
+    if (!adminWord.trim()) throw new Error('Mot administrateur requis.');
+    const send = this.functions.httpsCallable('sendClientTransfer');
+    await firstValueFrom(send({ sourceUserId, sourceClientId, targetUserId, adminWord }));
   }
 
   async acceptClientTransfer(client: Client): Promise<void> {
