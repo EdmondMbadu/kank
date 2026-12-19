@@ -1,4 +1,5 @@
-import { Component, ViewChild } from '@angular/core';
+import { Subject, takeUntil } from 'rxjs';
+import { OnDestroy, Component, ViewChild } from '@angular/core';
 import { Router } from '@angular/router';
 import {
   AuthService,
@@ -72,7 +73,14 @@ interface PaymentPerformanceWeekRow {
   templateUrl: './today.component.html',
   styleUrls: ['./today.component.css'],
 })
-export class TodayComponent {
+export class TodayComponent implements OnDestroy {
+  private readonly destroy$ = new Subject<void>();
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
+
   @ViewChild('fileInput') fileInput!: ElementRef<HTMLInputElement>;
   newReceiptAmount: number | null = null; // ➋ binds the upload field
 
@@ -120,25 +128,25 @@ export class TodayComponent {
     this.weekPickerStartDate = this.requestDate;
     this.selectedShortfallMonth = this.currentMonthKey();
     this.updateWeekPickerTotals();
-    this.auth.weeklyPaymentTarget$.subscribe(() => {
+    this.auth.weeklyPaymentTarget$.pipe(takeUntil(this.destroy$)).subscribe(() => {
       this.syncWeeklyTargetFc();
     });
-    this.auth.weeklyDeductionTarget$.subscribe(() => {
+    this.auth.weeklyDeductionTarget$.pipe(takeUntil(this.destroy$)).subscribe(() => {
       this.computeMonthlyWeeklyShortfalls();
     });
-    this.auth.weeklyPaymentProjection$.subscribe(
+    this.auth.weeklyPaymentProjection$.pipe(takeUntil(this.destroy$)).subscribe(
       (projection: WeeklyPaymentProjection) => {
         this.projectedWeeklyTargetFc = projection.projectedTargetFc;
         this.projectedWeeklyTargetEffectiveDate = projection.effectiveDateIso;
         this.projectedWeeklyTargetVisible = projection.isVisible;
       }
     );
-    this.auth.weeklyObjectiveDeductionConfig$.subscribe(
+    this.auth.weeklyObjectiveDeductionConfig$.pipe(takeUntil(this.destroy$)).subscribe(
       (config: WeeklyObjectiveDeductionConfig) => {
         this.weeklyObjectiveDeductionConfig = { ...config };
       }
     );
-    this.auth.getAllClients().subscribe((data: any) => {
+    this.auth.getAllClients().pipe(takeUntil(this.destroy$)).subscribe((data: any) => {
       this.clients = data;
       this.weeklyExpectedTotalN = this.computeWeeklyExpectedTotal(
         this.requestDateCorrectFormat
@@ -158,7 +166,7 @@ export class TodayComponent {
       this.updatePaymentPerformanceWeeks();
     });
 
-    this.auth.getAllClientsCard().subscribe((cards: any) => {
+    this.auth.getAllClientsCard().pipe(takeUntil(this.destroy$)).subscribe((cards: any) => {
       this.cards = cards;
       this.computeRequestTotalSameAsRequestToday(); // NEW
     });
@@ -1752,7 +1760,7 @@ export class TodayComponent {
     return `${fmt(start)} - ${fmt(end)}`;
   }
 
-  // ③  snapshotChanges to capture docId
+  // This live query also reflects receipt uploads and replacements.
   private loadReceipts() {
     const limit = this.auth.isAdmin ? 50 : 2;
     this.afs
@@ -1761,6 +1769,7 @@ export class TodayComponent {
         (ref) => ref.orderBy('ts', 'desc').limit(limit)
       )
       .snapshotChanges()
+      .pipe(takeUntil(this.destroy$))
       .subscribe((snaps) => {
         this.receipts = snaps.map((s) => {
           const data = s.payload.doc.data() as any;
@@ -1820,7 +1829,6 @@ export class TodayComponent {
         )
         .update({ url, type });
       alert('✅ Reçu mis à jour');
-      this.loadReceipts();
     } catch (e) {
       alert('❌ Impossible de remplacer le reçu — réessayez.');
     }
@@ -1852,7 +1860,6 @@ export class TodayComponent {
 
       alert('📸 Reçu ajouté avec succès');
       this.newReceiptAmount = null; // reset the field
-      this.loadReceipts();
     } catch (e) {
       alert('❌ Échec de l’envoi — réessayez.');
     }

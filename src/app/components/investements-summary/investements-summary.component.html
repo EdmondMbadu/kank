@@ -612,7 +612,7 @@
         </div>
       </div>
 
-      <plotly-plot [data]="graph.data" [layout]="graph.layout"></plotly-plot>
+      <app-deferred-plot [data]="graph.data" [layout]="graph.layout"></app-deferred-plot>
     </div>
 
     <!-- loans -->
@@ -652,7 +652,7 @@
         </div>
       </div>
 
-      <plotly-plot [data]="graph2.data" [layout]="graph2.layout"></plotly-plot>
+      <app-deferred-plot [data]="graph2.data" [layout]="graph2.layout"></app-deferred-plot>
     </div>
   </div>
 
@@ -693,10 +693,10 @@
       </div>
     </div>
 
-    <plotly-plot
+    <app-deferred-plot
       [data]="graphPerformance.data"
       [layout]="graphPerformance.layout"
     >
-    </plotly-plot>
+    </app-deferred-plot>
   </div>
 </section>

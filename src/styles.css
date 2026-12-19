@@ -259,3 +259,9 @@
     padding: 0.75rem;
   }
 }
+
+/* Keep every result searchable and linked while skipping offscreen painting. */
+.client-list-row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 44px;
+}

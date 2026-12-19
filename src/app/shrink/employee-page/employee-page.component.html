@@ -3731,10 +3731,10 @@
 
             <div class="px-4 pb-5">
               <ng-container *ngIf="performanceMaxRange > 0; else noPerformanceData">
-                <plotly-plot
+                <app-deferred-plot
                   [data]="graphPerformance.data"
                   [layout]="graphPerformance.layout"
-                ></plotly-plot>
+                ></app-deferred-plot>
               </ng-container>
               <ng-template #noPerformanceData>
                 <div

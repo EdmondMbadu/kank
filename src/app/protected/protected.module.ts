@@ -1,8 +1,7 @@
 import { NgModule } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
-import { PlotlyModule } from 'angular-plotly.js';
-import * as PlotlyJS from 'plotly.js-basic-dist';
+import { DeferredPlotComponent } from '../shared/deferred-plot.component';
 import { AngularFirestoreModule } from '@angular/fire/compat/firestore';
 import { AngularFireAuthModule } from '@angular/fire/compat/auth';
 import { AngularFireStorageModule } from '@angular/fire/compat/storage';
@@ -50,7 +49,6 @@ import { InfoRegisterComponent } from '../components/info-register/info-register
 import { RegiserPortalComponent } from '../components/register-portal/register-portal.component';
 import { TransformRegisterClientComponent } from '../components/transform-register-client/transform-register-client.component';
 import { RemoveCardComponent } from '../card/remove-card/remove-card.component';
-import { CertificateComponent } from '../components/certificate/certificate.component';
 import { SavingActivityComponent } from '../components/saving-activity/saving-activity.component';
 import { DailySavingsComponent } from '../components/daily-savings/daily-savings.component';
 import { NewCycleRegisterComponent } from '../components/new-cycle-register/new-cycle-register.component';
@@ -61,19 +59,7 @@ import { RequestTodayComponent } from '../components/request-today/request-today
 import { RequestUpdateComponent } from '../components/request-update/request-update.component';
 import { DailyFeesComponent } from '../components/daily-fees/daily-fees.component';
 import { DailySavingsReturnsComponent } from '../components/daily-savings-returns/daily-savings-returns.component';
-import { GestionDayComponent } from '../gestion/gestion-day/gestion-day.component';
-import { GestionMonthComponent } from '../gestion/gestion-month/gestion-month.component';
-import { GestionReserveComponent } from '../gestion/gestion-reserve/gestion-reserve.component';
-import { GestionExpenseComponent } from '../gestion/gestion-expense/gestion-expense.component';
-import { GestionServedComponent } from '../gestion/gestion-served/gestion-served.component';
-import { GestionBankComponent } from '../gestion/gestion-bank/gestion-bank.component';
-import { GestionLossComponent } from '../gestion/gestion-loss/gestion-loss.component';
 import { AuthGuard } from '../services/auth.guard';
-import { GestionInvestmentComponent } from '../gestion/gestion-investment/gestion-investment.component';
-import { GestionMoneyInHandsActivityComponent } from '../gestion/gestion-money-in-hands-activity/gestion-money-in-hands-activity.component';
-import { GestionOtherExpensesComponent } from '../gestion/gestion-other-expenses/gestion-other-expenses.component';
-import { GestionFraudeComponent } from '../gestion/gestion-fraude/gestion-fraude.component';
-import { TutorialComponent } from '../components/tutorial/tutorial.component';
 import { LossesComponent } from '../components/losses/losses.component';
 import { DailyReturnsComponent } from '../components/daily-returns/daily-returns.component';
 import { DailyCardPaymentsComponent } from '../card/daily-card-payments/daily-card-payments.component';
@@ -85,15 +71,7 @@ import { FinishedDebtComponent } from '../components/finished-debt/finished-debt
 import { ClientCycleComponent } from '../components/client-cycle/client-cycle.component';
 import { PaymentCycleActivityComponent } from '../components/payment-cycle-activity/payment-cycle-activity.component';
 import { SavingCycleActivityComponent } from '../components/saving-cycle-activity/saving-cycle-activity.component';
-import { ReviewsComponent } from '../components/reviews/reviews.component';
-import { QuestionsComponent } from '../components/questions/questions.component';
-import { InvestigationComponent } from '../components/investigation/investigation.component';
-import { InvestigationDocumentsComponent } from '../components/investigation-documents/investigation-documents.component';
-import { WhatsappAdminComponent } from '../components/whatsapp-admin/whatsapp-admin.component';
-import { ClientGalleryComponent } from '../components/client-gallery/client-gallery.component';
 import { FollowedClientsDialogComponent } from '../components/team-page/followed-clients-dialog.component';
-
-PlotlyModule.plotlyjs = PlotlyJS;
 
 @NgModule({
   declarations: [
@@ -138,7 +116,6 @@ PlotlyModule.plotlyjs = PlotlyJS;
     RegiserPortalComponent,
     TransformRegisterClientComponent,
     RemoveCardComponent,
-    CertificateComponent,
     SavingActivityComponent,
     DailySavingsComponent,
     NewCycleRegisterComponent,
@@ -149,18 +126,6 @@ PlotlyModule.plotlyjs = PlotlyJS;
     RequestUpdateComponent,
     DailyFeesComponent,
     DailySavingsReturnsComponent,
-    GestionDayComponent,
-    GestionMonthComponent,
-    GestionReserveComponent,
-    GestionExpenseComponent,
-    GestionServedComponent,
-    GestionBankComponent,
-    GestionLossComponent,
-    GestionInvestmentComponent,
-    GestionMoneyInHandsActivityComponent,
-    GestionOtherExpensesComponent,
-    GestionFraudeComponent,
-    TutorialComponent,
     LossesComponent,
     DailyReturnsComponent,
     DailyCardPaymentsComponent,
@@ -172,12 +137,6 @@ PlotlyModule.plotlyjs = PlotlyJS;
     ClientCycleComponent,
     PaymentCycleActivityComponent,
     SavingCycleActivityComponent,
-    ReviewsComponent,
-    QuestionsComponent,
-    InvestigationComponent,
-    InvestigationDocumentsComponent,
-    WhatsappAdminComponent,
-    ClientGalleryComponent,
   ],
   imports: [
     FollowedClientsDialogComponent,
@@ -190,7 +149,7 @@ PlotlyModule.plotlyjs = PlotlyJS;
     AngularFireAuthModule,
     AngularFireStorageModule,
     AngularFireFunctionsModule,
-    PlotlyModule,
+    DeferredPlotComponent,
     SharedModule,
     ProtectedRoutingModule,
   ],

@@ -1,4 +1,5 @@
-import { Component } from '@angular/core';
+import { Subject, takeUntil } from 'rxjs';
+import { OnDestroy, Component } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Client } from 'src/app/models/client';
 import { AuthService } from 'src/app/services/auth.service';
@@ -12,7 +13,14 @@ import { ComputationService } from 'src/app/shrink/services/computation.service'
   templateUrl: './payment-savings.component.html',
   styleUrls: ['./payment-savings.component.css'],
 })
-export class PaymentSavingsComponent {
+export class PaymentSavingsComponent implements OnDestroy {
+  private readonly destroy$ = new Subject<void>();
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
+
   id: any = '';
   today = this.time.todaysDateMonthDayYear();
 
@@ -38,7 +46,7 @@ export class PaymentSavingsComponent {
   }
 
   retrieveClient(): void {
-    this.auth.getAllClients().subscribe((data: any) => {
+    this.auth.getAllClients().pipe(takeUntil(this.destroy$)).subscribe((data: any) => {
       this.client = data[Number(this.id)];
       this.savingsAmount = this.savingsAmount || '0';
     });

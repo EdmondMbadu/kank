@@ -1,4 +1,4 @@
-import { of } from 'rxjs';
+import { of, Subject } from 'rxjs';
 import { Client } from 'src/app/models/client';
 import { resolveWeeklyPaymentTargetForDate } from 'src/app/utils/weekly-payment-target.util';
 import { computeWeeklyObjectiveAdjustment } from 'src/app/utils/weekly-objective-adjustment.util';
@@ -146,6 +146,24 @@ describe('TodayComponent', () => {
 
   afterEach(() => {
     jasmine.clock().uninstall();
+  });
+
+  it('keeps receipts live through replacements and releases the listener on exit', () => {
+    const { component } = createComponent();
+    const snapshots = new Subject<any[]>();
+    const query = jasmine.createSpy('collection').and.returnValue({
+      snapshotChanges: () => snapshots,
+    });
+    (component as any).afs = { collection: query };
+    (component as any).time.formatEpochLongFr = () => 'Lundi';
+    (component as any).loadReceipts();
+    for (const url of ['initial.jpg', 'replacement.jpg']) {
+      snapshots.next([{ payload: { doc: { id: 'receipt', data: () => ({ url, ts: 10 }) } } }]);
+      expect(component.receipts[0].url).toBe(url);
+    }
+    expect(query).toHaveBeenCalledTimes(1);
+    component.ngOnDestroy();
+    expect(snapshots.observed).toBeFalse();
   });
 
   it('keeps the original direct-only payment presentation when no savings transfer exists', () => {

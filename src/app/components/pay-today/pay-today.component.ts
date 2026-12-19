@@ -1,7 +1,8 @@
-import { Component, OnInit } from '@angular/core';
+import { trackClient } from 'src/app/utils/track-client';
+import { OnDestroy, Component, OnInit } from '@angular/core';
 import { FormControl } from '@angular/forms';
 import { Router } from '@angular/router';
-import { debounceTime, distinctUntilChanged, of, switchMap } from 'rxjs';
+import { Subject, takeUntil, debounceTime, distinctUntilChanged, of, switchMap } from 'rxjs';
 import { Client } from 'src/app/models/client';
 import { Employee } from 'src/app/models/employee';
 import { AuthService } from 'src/app/services/auth.service';
@@ -14,13 +15,21 @@ import { DataService } from 'src/app/services/data.service';
   templateUrl: './pay-today.component.html',
   styleUrls: ['./pay-today.component.css'],
 })
-export class PayTodayComponent implements OnInit {
+export class PayTodayComponent implements OnInit, OnDestroy {
+  private readonly destroy$ = new Subject<void>();
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
+
   clients?: Client[] = [];
   clientsWithDebts: Client[] = [];
   employees: Employee[] = [];
   selectedField: string = 'paymentDay';
   totalGivenDate: number = 0;
   numberOfPeople: number = 0;
+  readonly trackClient = trackClient;
   searchControl = new FormControl();
   frenchPaymentDays: { [key: string]: string } = {
     Monday: 'Lundi',
@@ -51,6 +60,7 @@ export class PayTodayComponent implements OnInit {
     private data: DataService
   ) {
     this.retrieveClients();
+    this.retrieveEmployees();
   }
   searchCriteria: string = 'paymentDay';
   weeksWithoutPayment: number = 3; // Default to 3 weeks
@@ -58,9 +68,10 @@ export class PayTodayComponent implements OnInit {
   ngOnInit(): void {
     this.searchControl.valueChanges
       .pipe(
-        debounceTime(300),
+        debounceTime(120),
         distinctUntilChanged(),
-        switchMap((value) => this.search(value))
+        switchMap((value) => this.search(value)),
+        takeUntil(this.destroy$)
       )
       .subscribe((results) => {
         this.filteredItems = results;
@@ -68,15 +79,15 @@ export class PayTodayComponent implements OnInit {
   }
 
   retrieveClients(): void {
-    this.auth.getAllClients().subscribe((data: any) => {
+    this.auth.getAllClients().pipe(takeUntil(this.destroy$)).subscribe((data: any) => {
       this.clients = Array.isArray(data) ? data : [];
       this.findClientsWithDebts();
-      this.retrieveEmployees();
+      this.addIds();
       this.filteredItems = this.clientsWithDebts;
     });
   }
   retrieveEmployees(): void {
-    this.auth.getAllEmployees().subscribe((data: any) => {
+    this.auth.getAllEmployees().pipe(takeUntil(this.destroy$)).subscribe((data: any) => {
       this.employees = Array.isArray(data) ? data : [];
       this.addIds();
     });
@@ -96,14 +107,16 @@ export class PayTodayComponent implements OnInit {
     return `${baseClasses} ${selectedClasses}`;
   }
   addIds() {
+    const employees = new Map<string | undefined, Employee>();
+    for (const employee of this.employees) {
+      // Keep the first match, like Array.find, even if an ID is missing.
+      if (!employees.has(employee.uid)) employees.set(employee.uid, employee);
+    }
     for (let i = 0; i < (this.clients ?? []).length; i++) {
       this.clients![i].trackingId = `${i}`;
       this.clients![i].frenchPaymentDay =
         this.frenchPaymentDays[`${this.clients![i].paymentDay}`];
-      let emp = this.employees.find(
-        (element) => element.uid === this.clients![i].agent
-      );
-      this.clients![i].employee = emp;
+      this.clients![i].employee = employees.get(this.clients![i].agent);
     }
   }
 

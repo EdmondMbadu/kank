@@ -1525,12 +1525,12 @@
 
       <div class="px-3 pb-6 pt-2">
         <ng-container *ngIf="graphPerf.data.length; else noTeamPerformance">
-          <plotly-plot
+          <app-deferred-plot
             [data]="graphPerf.data"
             [layout]="graphPerf.layout"
             [config]="graphPerf.config"
           >
-          </plotly-plot>
+          </app-deferred-plot>
         </ng-container>
         <ng-template #noTeamPerformance>
           <div

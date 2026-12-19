@@ -6,7 +6,7 @@ import { ShrinkRoutingModule } from './shrink-routing.module';
 import { ShrinkComponent } from './shrink.component';
 import { NavbarComponent } from '../components/navbar/navbar.component';
 import { FormsModule } from '@angular/forms';
-import { PlotlyModule } from 'angular-plotly.js';
+import { DeferredPlotComponent } from '../shared/deferred-plot.component';
 import { EmployeePageComponent } from './employee-page/employee-page.component';
 import { EmployeePaymentDialogComponent } from './employee-payment-dialog/employee-payment-dialog.component';
 import { SharedModule } from '../shared/shared.module';
@@ -20,7 +20,7 @@ import { TeamPageComponent } from '../components/team-page/team-page.component';
     EmployeePaymentDialogComponent,
     SharedModule,
     FormsModule,
-    PlotlyModule,
+    DeferredPlotComponent,
     ShrinkRoutingModule,
   ],
 })

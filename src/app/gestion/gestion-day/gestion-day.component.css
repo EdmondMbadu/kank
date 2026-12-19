@@ -5,17 +5,17 @@
   overflow-x: hidden;
 }
 
-:host ::ng-deep plotly-plot.gestion-day-plot {
+:host ::ng-deep app-deferred-plot.gestion-day-plot {
   display: block;
   width: 100%;
   max-width: 100%;
   min-width: 0;
 }
 
-:host ::ng-deep plotly-plot.gestion-day-plot > div,
-:host ::ng-deep plotly-plot.gestion-day-plot .js-plotly-plot,
-:host ::ng-deep plotly-plot.gestion-day-plot .plot-container,
-:host ::ng-deep plotly-plot.gestion-day-plot .svg-container {
+:host ::ng-deep app-deferred-plot.gestion-day-plot plotly-plot > div,
+:host ::ng-deep app-deferred-plot.gestion-day-plot .js-plotly-plot,
+:host ::ng-deep app-deferred-plot.gestion-day-plot .plot-container,
+:host ::ng-deep app-deferred-plot.gestion-day-plot .svg-container {
   width: 100% !important;
   max-width: 100% !important;
 }

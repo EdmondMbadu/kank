@@ -2,7 +2,7 @@ import { PerformanceModeControlComponent } from '../components/performance-mode-
 import { CommonModule } from '@angular/common';
 import { NgModule } from '@angular/core';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
-import { PlotlyModule } from 'angular-plotly.js';
+import { DeferredPlotComponent } from '../shared/deferred-plot.component';
 import { RotationScheduleComponent } from '../components/rotation-schedule/rotation-schedule.component';
 import { SharedModule } from '../shared/shared.module';
 import { CentralRoutingModule } from './central-routing.module';
@@ -36,7 +36,7 @@ import { TrackingMonthCentralComponent } from './tracking-month-central/tracking
     CommonModule,
     FormsModule,
     ReactiveFormsModule,
-    PlotlyModule,
+    DeferredPlotComponent,
     SharedModule,
     CentralRoutingModule,
   ],

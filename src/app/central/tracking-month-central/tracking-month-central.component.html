@@ -970,11 +970,11 @@
 
                 <td class="px-3 py-2">
                   <div class="flex h-10 w-24 items-center justify-center">
-                    <plotly-plot
+                    <app-deferred-plot
                       [data]="getMiniReserveGraph(s.firstName).data"
                       [layout]="getMiniReserveGraph(s.firstName).layout"
                       [config]="getMiniReserveGraph(s.firstName).config"
-                    ></plotly-plot>
+                    ></app-deferred-plot>
                   </div>
                 </td>
 
@@ -1316,11 +1316,11 @@
 
                 <td class="px-3 py-2">
                   <div class="flex h-10 w-24 items-center justify-center">
-                    <plotly-plot
+                    <app-deferred-plot
                       [data]="getMiniPaymentGraph(s.firstName).data"
                       [layout]="getMiniPaymentGraph(s.firstName).layout"
                       [config]="getMiniPaymentGraph(s.firstName).config"
-                    ></plotly-plot>
+                    ></app-deferred-plot>
                   </div>
                 </td>
 
@@ -1635,11 +1635,11 @@
                 </td>
                 <td class="px-3 py-2">
                   <div class="flex h-10 w-24 items-center justify-center">
-                    <plotly-plot
+                    <app-deferred-plot
                       [data]="getMiniCashFlowPaymentGraph(row.teamId).data"
                       [layout]="getMiniCashFlowPaymentGraph(row.teamId).layout"
                       [config]="getMiniCashFlowPaymentGraph(row.teamId).config"
-                    ></plotly-plot>
+                    ></app-deferred-plot>
                   </div>
                 </td>
                 <td class="px-3 py-2 text-right whitespace-nowrap">
@@ -2725,11 +2725,11 @@
       class="mt-6 overflow-hidden rounded-2xl bg-white p-4 shadow-inner"
       *ngIf="profitabilityMaxRange > 0; else noProfitabilityData"
     >
-      <plotly-plot
+      <app-deferred-plot
         [data]="profitabilityGraph.data"
         [layout]="profitabilityGraph.layout"
         [config]="profitabilityGraph.config"
-      ></plotly-plot>
+      ></app-deferred-plot>
     </div>
 
     <ng-template #noProfitabilityData>
@@ -2844,10 +2844,10 @@
         class="mt-6 overflow-hidden rounded-2xl bg-white p-4 shadow-inner "
         *ngIf="reserveMaxRange > 0; else noReserveData"
       >
-        <plotly-plot
+        <app-deferred-plot
           [data]="reserveGraph.data"
           [layout]="reserveGraph.layout"
-        ></plotly-plot>
+        ></app-deferred-plot>
       </div>
       <ng-template #noReserveData>
         <div
@@ -2960,10 +2960,10 @@
         class="mt-6 overflow-hidden rounded-2xl bg-white p-4 shadow-inner"
         *ngIf="lendingMaxRange > 0; else noLendingData"
       >
-        <plotly-plot
+        <app-deferred-plot
           [data]="lendingGraph.data"
           [layout]="lendingGraph.layout"
-        ></plotly-plot>
+        ></app-deferred-plot>
       </div>
       <ng-template #noLendingData>
         <div
@@ -3076,10 +3076,10 @@
         class="mt-6 overflow-hidden rounded-2xl bg-white p-4 shadow-inner"
         *ngIf="entrySortieMaxRange > 0; else noEntrySortieData"
       >
-        <plotly-plot
+        <app-deferred-plot
           [data]="entrySortieGraph.data"
           [layout]="entrySortieGraph.layout"
-        ></plotly-plot>
+        ></app-deferred-plot>
       </div>
       <ng-template #noEntrySortieData>
         <div
@@ -3192,10 +3192,10 @@
         class="mt-6 overflow-hidden rounded-2xl bg-white p-4 shadow-inner "
         *ngIf="paymentMaxRange > 0; else noPaymentData"
       >
-        <plotly-plot
+        <app-deferred-plot
           [data]="paymentGraph.data"
           [layout]="paymentGraph.layout"
-        ></plotly-plot>
+        ></app-deferred-plot>
       </div>
       <ng-template #noPaymentData>
         <div

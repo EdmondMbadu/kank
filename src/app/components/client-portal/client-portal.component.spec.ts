@@ -149,6 +149,23 @@ describe('ClientPortalComponent', () => {
     expect(history.paymentSources).toEqual(['mobile_money']);
   });
 
+  it('reuses the live cycle history on updates and releases it with the portal', () => {
+    const client = Object.assign(new Client(), { uid: 'selected-client', debtLeft: '0' });
+    const clients = new BehaviorSubject<Client[]>([client]);
+    const cycles = new BehaviorSubject<Client[]>([]);
+    const portal = openPortal('selected-client', clients);
+    const history = jasmine.createSpy('getClientCycles').and.returnValue(cycles);
+    (portal as any).data = { getClientCycles: history };
+    portal.auth.isAdmninistrator = true;
+    clients.next([client]);
+    clients.next([client]);
+    expect(history).toHaveBeenCalledOnceWith('selected-client');
+    expect(cycles.observed).toBeTrue();
+    portal.ngOnDestroy();
+    expect(cycles.observed).toBeFalse();
+    expect(clients.observed).toBeFalse();
+  });
+
   it('keeps UID and legacy portal links on the same client when the list order changes', () => {
     for (const routeId of ['selected-client', '1']) {
       const selected = Object.assign(new Client(), {

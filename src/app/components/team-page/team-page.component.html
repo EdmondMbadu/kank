@@ -120,6 +120,7 @@
               class="shrink-0 rounded-full focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2"
             >
               <img
+                loading="lazy" decoding="async"
                 [src]="em.profilePicture?.downloadURL || '../../../assets/img/user.png'"
                 [alt]="'Photo de ' + em.firstName"
                 class="h-24 w-24 rounded-full bg-slate-100 object-cover ring-1 ring-slate-200 dark:ring-slate-700"

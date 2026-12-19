@@ -1,19 +1,22 @@
 import { NgModule } from '@angular/core';
-import { RouterModule, Routes } from '@angular/router';
-import { NetworkAwarePreloadStrategy } from './utils/network-aware-preload.strategy';
+import { CanMatchFn, RouterModule, Routes } from '@angular/router';
 
-const routes: Routes = [
+const publicPage: CanMatchFn = (_, segments) =>
+  !segments.length || ['forgot-password', 'create-account', 'prise-contact', 'verify-email']
+    .includes(segments[0].path);
+
+export const routes: Routes = [
   {
     path: '',
+    // Deep links to everyday screens should skip the anonymous pages entirely.
+    canMatch: [publicPage],
     loadChildren: () =>
       import('./public/public.module').then((m) => m.PublicModule),
-    data: { preload: true },
   },
   {
     path: '',
     loadChildren: () =>
       import('./protected/protected.module').then((m) => m.ProtectedModule),
-    data: { preload: true, preloadDelay: 5000 },
   },
   { path: '**', redirectTo: '' },
 ];
@@ -24,7 +27,6 @@ const routes: Routes = [
       scrollPositionRestoration: 'enabled',
       anchorScrolling: 'enabled',
       scrollOffset: [0, 80],
-      preloadingStrategy: NetworkAwarePreloadStrategy,
       initialNavigation: 'enabledBlocking',
     }),
   ],

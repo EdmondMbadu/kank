@@ -1,3 +1,4 @@
+import { Observable, Subject, Subscription, takeUntil } from 'rxjs';
 import { ClientPhotoUploadState } from 'src/app/utils/client-photo-upload-state.util';
 import { currentAuditConversationAudios } from 'src/app/utils/audit-conversation-audio.util';
 import {
@@ -5,6 +6,7 @@ import {
   Component,
   ElementRef,
   HostListener,
+  OnDestroy,
   ViewChild,
 } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -23,8 +25,6 @@ import { ComputationService } from 'src/app/shrink/services/computation.service'
 import { DataService } from 'src/app/services/data.service';
 import { TimeService } from 'src/app/services/time.service';
 import { AngularFireStorage } from '@angular/fire/compat/storage';
-import exifr from 'exifr';
-import MediaInfo from 'mediainfo.js';
 import { liveCreditScore } from 'src/app/utils/live-credit-score.util';
 import { commentImageToGalleryPicture } from 'src/app/utils/client-comment-gallery.util';
 import {
@@ -85,7 +85,14 @@ type ClientTrophyAwardRecord = ClientTrophyAward & { id: string };
   templateUrl: './client-portal.component.html',
   styleUrls: ['./client-portal.component.css'],
 })
-export class ClientPortalComponent {
+export class ClientPortalComponent implements OnDestroy {
+  private readonly destroy$ = new Subject<void>();
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
+
   client = new Client();
   readonly profilePhotoUpload = new ClientPhotoUploadState();
   clientCycles: Client[] = [];
@@ -275,7 +282,7 @@ export class ClientPortalComponent {
   }
 
   retrieveEmployees(): void {
-    this.auth.getAllEmployees().subscribe((data: any) => {
+    this.auth.getAllEmployees().pipe(takeUntil(this.destroy$)).subscribe((data: any) => {
       this.employees = data;
       this.findAgent();
     });
@@ -288,15 +295,18 @@ export class ClientPortalComponent {
     }
   }
 
+  private cycleSubscription?: Subscription;
+  private cycleKey?: string;
+
   retrieveClient(): void {
     const requestedOwnerId =
       this.activatedRoute.snapshot.queryParamMap?.get('owner')?.trim() || '';
-    const clientSource: { subscribe: (next: (data: any) => void) => unknown } =
+    const clientSource: Observable<unknown> =
       requestedOwnerId && this.auth.isAdmin
-        ? (this.auth.getClientsOfAUser(requestedOwnerId) as any)
-        : (this.auth.getAllClients() as any);
+        ? this.auth.getClientsOfAUser(requestedOwnerId)
+        : this.auth.getAllClients();
 
-    clientSource.subscribe((data: any) => {
+    clientSource.pipe(takeUntil(this.destroy$)).subscribe((data: any) => {
       const clients = Array.isArray(data) ? (data as Client[]) : [];
       const resolvedClient = resolveClientPortalClient(
         clients,
@@ -338,14 +348,27 @@ export class ClientPortalComponent {
       );
       this.debtEnd = this.time.formatDateString(this.endDate());
       this.isDebtOverdue = this.checkDebtOverdue();
-      if (this.auth.isAdmninistrator) {
-        this.data.getClientCycles(this.client.uid!).subscribe((data) => {
-          this.clientCycles = data;
-          this.syncSelectedClientCycles(data);
-          this.recalculateClientGeneratedBenefit();
-        });
-      }
+      if (this.auth.isAdmninistrator) this.watchClientCycles();
     });
+  }
+
+  private watchClientCycles(): void {
+    const clientId = this.client.uid!;
+    const key = `${this.auth.currentUser?.uid}/${clientId}`;
+    // Reuse the live history when only the main client document changed.
+    if (this.cycleKey === key && this.cycleSubscription && !this.cycleSubscription.closed) {
+      this.recalculateClientGeneratedBenefit();
+      return;
+    }
+    this.cycleSubscription?.unsubscribe();
+    this.cycleKey = key;
+    this.cycleSubscription = this.data.getClientCycles(clientId)
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(data => {
+        this.clientCycles = data;
+        this.syncSelectedClientCycles(data);
+        this.recalculateClientGeneratedBenefit();
+      });
   }
 
   private recalculateClientGeneratedBenefit(): void {
@@ -1964,6 +1987,7 @@ export class ClientPortalComponent {
 
     // Extract EXIF (DateTimeOriginal, GPS)
     try {
+      const { default: exifr } = await import('exifr');
       const exif: any = await exifr.parse(file, {
         gps: true,
         tiff: true,
@@ -2051,6 +2075,7 @@ export class ClientPortalComponent {
 
     // MediaInfo (heavy-ish, but client-side)
     try {
+      const { default: MediaInfo } = await import('mediainfo.js');
       const mediaInfo = await MediaInfo({ format: 'object' });
 
       const getSize = () => file.size;
@@ -2278,6 +2303,7 @@ export class ClientPortalComponent {
   /** Read audio metadata (duration/bitrate/capture date) using mediainfo.js */
   private async analyzeAudioFile(file: File): Promise<AudioMeta> {
     try {
+      const { default: MediaInfo } = await import('mediainfo.js');
       const mediaInfo = await MediaInfo({ format: 'object' });
       const getSize = () => file.size;
       const readChunk = (size: number, offset: number) =>

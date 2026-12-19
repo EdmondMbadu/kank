@@ -30,7 +30,7 @@
         </div>
       </div>
       <ul role="list" class="divide-y divide-gray-200 dark:divide-gray-700">
-        <li *ngFor="let s of filteredItems; let i = index" [routerLink]="['/client-portal', s.trackingId]" class="group cursor-pointer px-6 py-4 transition-colors duration-150 hover:bg-emerald-50 dark:hover:bg-slate-700/60">
+        <li *ngFor="let s of filteredItems; let i = index; trackBy: trackClient" [routerLink]="['/client-portal', s.trackingId]" class="client-list-row group cursor-pointer px-6 py-4 transition-colors duration-150 hover:bg-emerald-50 dark:hover:bg-slate-700/60">
           <div class="flex items-center space-x-4">
             <div class="relative inline-flex h-10 w-10 items-center justify-center overflow-hidden rounded-full bg-emerald-100 text-sm font-semibold text-emerald-700 dark:bg-emerald-700 dark:text-emerald-100">{{ s.firstName?.substring(0, 2) }}</div>
             <div class="min-w-0 flex-1">

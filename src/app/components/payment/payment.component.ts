@@ -1,7 +1,7 @@
-import { Component } from '@angular/core';
+import { OnDestroy, Component } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { AngularFireFunctions } from '@angular/fire/compat/functions';
-import { firstValueFrom } from 'rxjs';
+import { Subject, takeUntil, firstValueFrom } from 'rxjs';
 import { Client } from 'src/app/models/client';
 import { AuthService } from 'src/app/services/auth.service';
 import { ComputationService } from 'src/app/shrink/services/computation.service';
@@ -18,7 +18,14 @@ import {
   templateUrl: './payment.component.html',
   styleUrls: ['./payment.component.css'],
 })
-export class PaymentComponent {
+export class PaymentComponent implements OnDestroy {
+  private readonly destroy$ = new Subject<void>();
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
+
   id: any = '';
   today = this.time.todaysDateMonthDayYear();
   paymentOtherAmount: boolean = false;
@@ -59,7 +66,7 @@ export class PaymentComponent {
   }
 
   retrieveClient(): void {
-    this.auth.getAllClients().subscribe((data: any) => {
+    this.auth.getAllClients().pipe(takeUntil(this.destroy$)).subscribe((data: any) => {
       this.client = data[Number(this.id)];
 
       this.minPayment = this.compute.minimumPayment(this.client);

@@ -1,7 +1,8 @@
-import { Component, OnInit } from '@angular/core';
+import { trackClient } from 'src/app/utils/track-client';
+import { OnDestroy, Component, OnInit } from '@angular/core';
 import { Router } from '@angular/router';
 import { FormControl } from '@angular/forms';
-import { debounceTime, distinctUntilChanged, switchMap, of } from 'rxjs';
+import { Subject, takeUntil, debounceTime, distinctUntilChanged, switchMap, of } from 'rxjs';
 import { map } from 'rxjs';
 import { Client } from 'src/app/models/client';
 import { AuthService } from 'src/app/services/auth.service';
@@ -12,9 +13,17 @@ import { DataService } from 'src/app/services/data.service';
   templateUrl: './client-info.component.html',
   styleUrls: ['./client-info.component.css'],
 })
-export class ClientInfoComponent implements OnInit {
+export class ClientInfoComponent implements OnInit, OnDestroy {
+  private readonly destroy$ = new Subject<void>();
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
+
   clients?: Client[];
   filteredItems?: Client[];
+  readonly trackClient = trackClient;
   searchControl = new FormControl();
   constructor(
     private router: Router,
@@ -27,9 +36,10 @@ export class ClientInfoComponent implements OnInit {
   ngOnInit(): void {
     this.searchControl.valueChanges
       .pipe(
-        debounceTime(300),
+        debounceTime(120),
         distinctUntilChanged(),
-        switchMap((value) => this.search(value))
+        switchMap((value) => this.search(value)),
+        takeUntil(this.destroy$)
       )
       .subscribe((results) => {
         this.filteredItems = results;
@@ -37,7 +47,7 @@ export class ClientInfoComponent implements OnInit {
   }
 
   retrieveClients(): void {
-    this.auth.getAllClients().subscribe((data: any) => {
+    this.auth.getAllClients().pipe(takeUntil(this.destroy$)).subscribe((data: any) => {
       this.clients = data;
       this.filteredItems = data;
       this.addIdToFilterItems();

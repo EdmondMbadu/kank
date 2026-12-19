@@ -1,4 +1,5 @@
-import { Component, OnInit } from '@angular/core';
+import { Subject, takeUntil } from 'rxjs';
+import { OnDestroy, Component, OnInit } from '@angular/core';
 import { Router } from '@angular/router';
 import { Client } from 'src/app/models/client';
 import { AuthService } from 'src/app/services/auth.service';
@@ -12,7 +13,14 @@ import { DataService } from 'src/app/services/data.service';
   templateUrl: './investements-summary.component.html',
   styleUrls: ['./investements-summary.component.css'],
 })
-export class InvestementsSummaryComponent implements OnInit {
+export class InvestementsSummaryComponent implements OnInit, OnDestroy {
+  private readonly destroy$ = new Subject<void>();
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
+
   constructor(
     private router: Router,
     public auth: AuthService,
@@ -38,7 +46,6 @@ export class InvestementsSummaryComponent implements OnInit {
     this.updatePaymentGraphics(this.graphicPerformanceTimeRange);
     this.updateLendingGraphics(this.graphicTimeRangeLending);
     this.updatePerformanceGraphics(this.graphicPerformanceTimeRange);
-    this.updatePieGrahics();
   }
   public graphPie = {
     data: [{}],
@@ -264,34 +271,37 @@ export class InvestementsSummaryComponent implements OnInit {
   }
 
   retrieveClients(): void {
-    this.auth.getAllClients().subscribe((data: any) => {
+    this.auth.getAllClients().pipe(takeUntil(this.destroy$)).subscribe((data: any) => {
       this.clients = Array.isArray(data) ? data : [];
       this.initalizeInputs();
     });
   }
 
+  // Parse each key once, preserving the same dates and order as the chart controls.
+  private recentKeys(series: object, time: number): string[] {
+    return Object.keys(series)
+      .map(key => ({ key, timestamp: +this.toDate(key) }))
+      .sort((a, b) => a.timestamp - b.timestamp)
+      .slice(-time)
+      .map(entry => entry.key);
+  }
+
   sortKeysAndValuesPayments(time: number) {
-    const sortedKeys = Object.keys(this.auth.currentUser.dailyReimbursement)
-      .sort((a, b) => +this.toDate(a) - +this.toDate(b))
-      .slice(-time);
+    const sortedKeys = this.recentKeys(this.auth.currentUser.dailyReimbursement, time);
     const values = sortedKeys.map(
       (key) => this.auth.currentUser.dailyReimbursement[key]
     );
     return [sortedKeys, values];
   }
   sortKeysAndValuesLending(time: number) {
-    const sortedKeys = Object.keys(this.auth.currentUser.dailyLending)
-      .sort((a, b) => +this.toDate(a) - +this.toDate(b))
-      .slice(-time);
+    const sortedKeys = this.recentKeys(this.auth.currentUser.dailyLending, time);
     const values = sortedKeys.map(
       (key) => this.auth.currentUser.dailyLending[key]
     );
     return [sortedKeys, values];
   }
   sortKeysAndValuesPerformance(time: number) {
-    const sortedKeys = Object.keys(this.auth.currentUser.performances)
-      .sort((a, b) => +this.toDate(a) - +this.toDate(b))
-      .slice(-time);
+    const sortedKeys = this.recentKeys(this.auth.currentUser.performances, time);
     const values = sortedKeys.map(
       (key) => this.auth.currentUser.performances[key]
     );

@@ -1,5 +1,5 @@
 import { NgModule } from '@angular/core';
-import { RouterModule, Routes } from '@angular/router';
+import { RouterModule, Routes, CanMatchFn } from '@angular/router';
 import { AuthGuard } from '../services/auth.guard';
 import { InvestementsSummaryComponent } from '../components/investements-summary/investements-summary.component';
 import { BenefitComponent } from '../components/benefit/benefit.component';
@@ -57,29 +57,16 @@ import { DailyFeesComponent } from '../components/daily-fees/daily-fees.componen
 import { RequestTomorrowComponent } from '../components/request-tomorrow/request-tomorrow.component';
 import { RequestTodayComponent } from '../components/request-today/request-today.component';
 import { PayTodayComponent } from '../components/pay-today/pay-today.component';
-import { GestionDayComponent } from '../gestion/gestion-day/gestion-day.component';
-import { GestionReserveComponent } from '../gestion/gestion-reserve/gestion-reserve.component';
-import { GestionServedComponent } from '../gestion/gestion-served/gestion-served.component';
-import { GestionExpenseComponent } from '../gestion/gestion-expense/gestion-expense.component';
-import { GestionBankComponent } from '../gestion/gestion-bank/gestion-bank.component';
-import { GestionLossComponent } from '../gestion/gestion-loss/gestion-loss.component';
-import { GestionInvestmentComponent } from '../gestion/gestion-investment/gestion-investment.component';
-import { GestionMoneyInHandsActivityComponent } from '../gestion/gestion-money-in-hands-activity/gestion-money-in-hands-activity.component';
-import { GestionMonthComponent } from '../gestion/gestion-month/gestion-month.component';
-import { GestionOtherExpensesComponent } from '../gestion/gestion-other-expenses/gestion-other-expenses.component';
-import { GestionFraudeComponent } from '../gestion/gestion-fraude/gestion-fraude.component';
 import { PaidDateComponent } from '../components/paid-date/paid-date.component';
 import { LendingDateComponent } from '../components/lending-date/lending-date.component';
 import { NotPaidTodayComponent } from '../components/not-paid-today/not-paid-today.component';
 import { NotPaidComponent } from '../components/not-paid/not-paid.component';
 import { TeamPageComponent } from '../components/team-page/team-page.component';
-import { CertificateComponent } from '../components/certificate/certificate.component';
-import { TutorialComponent } from '../components/tutorial/tutorial.component';
-import { ReviewsComponent } from '../components/reviews/reviews.component';
-import { QuestionsComponent } from '../components/questions/questions.component';
-import { InvestigationComponent } from '../components/investigation/investigation.component';
-import { WhatsappAdminComponent } from '../components/whatsapp-admin/whatsapp-admin.component';
-import { ClientGalleryComponent } from '../components/client-gallery/client-gallery.component';
+
+// Test the prefix before fetching any lazy module. The child keeps its original
+// route, parameters and data, including direct links and browser history.
+const feature = (matches: (path: string) => boolean): CanMatchFn =>
+  (_, segments) => !!segments.length && matches(segments[0].path);
 
 const routes: Routes = [
   {
@@ -147,25 +134,10 @@ const routes: Routes = [
   { path: 'new-cycle-register/:id', component: NewCycleRegisterComponent },
   { path: 'new-card', component: NewCardComponent },
   { path: 'client-portal/:id', component: ClientPortalComponent },
-  {
-    path: 'client-gallery/:id',
-    component: ClientGalleryComponent,
-    data: { ownerType: 'client' },
-  },
   { path: 'client-cycle/:id', component: ClientCycleComponent },
   { path: 'finished-debt', component: FinishedDebtComponent },
   { path: 'register-portal/:id', component: RegiserPortalComponent },
   { path: 'client-portal-card/:id', component: ClientPortalCardComponent },
-  {
-    path: 'client-card-gallery/:id',
-    component: ClientGalleryComponent,
-    data: { ownerType: 'card' },
-  },
-  {
-    path: 'trophy-gallery',
-    component: ClientGalleryComponent,
-    data: { ownerType: 'trophy' },
-  },
   { path: 'add-investment', component: AmountInvestedComponent },
   { path: 'add-expense', component: ExpensesComponent },
   { path: 'add-loss', component: LossesComponent },
@@ -220,31 +192,31 @@ const routes: Routes = [
   { path: 'request-tomorrow', component: RequestTomorrowComponent },
   { path: 'request-today', component: RequestTodayComponent },
   { path: 'pay-today', component: PayTodayComponent },
-  { path: 'gestion-today', component: GestionDayComponent },
-  { path: 'gestion-reserve', component: GestionReserveComponent },
-  { path: 'gestion-served', component: GestionServedComponent },
-  { path: 'gestion-expenses', component: GestionExpenseComponent },
-  { path: 'gestion-bank', component: GestionBankComponent },
-  { path: 'gestion-loss', component: GestionLossComponent },
-  { path: 'gestion-investment', component: GestionInvestmentComponent },
-  {
-    path: 'gestion-money-in-hands-activity',
-    component: GestionMoneyInHandsActivityComponent,
-  },
-  { path: 'gestion-fraudes', component: GestionFraudeComponent },
-  { path: 'gestion-month', component: GestionMonthComponent },
-  { path: 'gestion-other-expenses', component: GestionOtherExpensesComponent },
   { path: 'paid-date', component: PaidDateComponent },
   { path: 'lending-date', component: LendingDateComponent },
   { path: 'not-paid-today', component: NotPaidTodayComponent },
   { path: 'not-paid', component: NotPaidComponent },
   { path: 'team-page', component: TeamPageComponent },
-  { path: 'certificate', component: CertificateComponent },
-  { path: 'tutorial', component: TutorialComponent },
-  { path: 'reviews', component: ReviewsComponent },
-  { path: 'questions', component: QuestionsComponent },
-  { path: 'investigation', component: InvestigationComponent },
-  { path: 'whatsapp-admin', component: WhatsappAdminComponent },
+  {
+    path: '',
+    canMatch: [feature(path => path.startsWith('gestion-'))],
+    loadChildren: () => import('./gestion.module').then(m => m.GestionModule),
+  },
+  {
+    path: '',
+    canMatch: [feature(path => ['investigation', 'whatsapp-admin'].includes(path))],
+    loadChildren: () => import('./investigation.module').then(m => m.InvestigationModule),
+  },
+  {
+    path: '',
+    canMatch: [feature(path => ['certificate', 'tutorial', 'reviews', 'questions'].includes(path))],
+    loadChildren: () => import('./resources.module').then(m => m.ResourcesModule),
+  },
+  {
+    path: '',
+    canMatch: [feature(path => ['client-gallery', 'client-card-gallery', 'trophy-gallery'].includes(path))],
+    loadChildren: () => import('./gallery.module').then(m => m.GalleryModule),
+  },
   {
     path: 'employee-page',
     loadChildren: () =>

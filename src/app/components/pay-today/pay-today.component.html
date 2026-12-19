@@ -309,8 +309,8 @@
 
     <!-- Liste des clients -->
     <ul role="list" class="divide-y divide-gray-200  dark:text-gray-300">
-      <li *ngFor="let c of filteredItems"
-          class="group flex items-center py-4 hover:bg-gray-50 dark:hover:bg-slate-700
+      <li *ngFor="let c of filteredItems; trackBy: trackClient"
+          class="client-list-row group flex items-center py-4 hover:bg-gray-50 dark:hover:bg-slate-700
                  rounded-lg px-2 transition-colors cursor-pointer"
           [routerLink]="['/client-portal', c.trackingId]">
 

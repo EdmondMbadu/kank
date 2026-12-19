@@ -1,5 +1,6 @@
+import { Subject, takeUntil } from 'rxjs';
 import { ClientPhotoUploadState } from 'src/app/utils/client-photo-upload-state.util';
-import { Component } from '@angular/core';
+import { OnDestroy, Component } from '@angular/core';
 import { AngularFireStorage } from '@angular/fire/compat/storage';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Client } from 'src/app/models/client';
@@ -14,7 +15,14 @@ import { ComputationService } from 'src/app/shrink/services/computation.service'
   templateUrl: './client-portal-savings.component.html',
   styleUrls: ['./client-portal-savings.component.css'],
 })
-export class ClientPortalSavingsComponent {
+export class ClientPortalSavingsComponent implements OnDestroy {
+  private readonly destroy$ = new Subject<void>();
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
+
   client = new Client();
   readonly profilePhotoUpload = new ClientPhotoUploadState();
   minPay = '';
@@ -62,7 +70,7 @@ export class ClientPortalSavingsComponent {
     this.retrieveEmployees();
   }
   retrieveEmployees(): void {
-    this.auth.getAllEmployees().subscribe((data: any) => {
+    this.auth.getAllEmployees().pipe(takeUntil(this.destroy$)).subscribe((data: any) => {
       this.employees = data;
       this.findAgent();
     });
@@ -76,7 +84,7 @@ export class ClientPortalSavingsComponent {
   }
 
   retrieveClient(): void {
-    this.auth.getAllClients().subscribe((data: any) => {
+    this.auth.getAllClients().pipe(takeUntil(this.destroy$)).subscribe((data: any) => {
       this.client = data[Number(this.id)];
 
       this.minimumPayment();

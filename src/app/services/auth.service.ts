@@ -1,3 +1,4 @@
+import { shareAcrossNavigation } from '../utils/share-across-navigation';
 import { Injectable, inject } from '@angular/core';
 import { AngularFireFunctions } from '@angular/fire/compat/functions';
 import { AngularFireAuth } from '@angular/fire/compat/auth';
@@ -246,7 +247,7 @@ export class AuthService {
           return of(null);
         }
       }),
-      shareReplay({ bufferSize: 1, refCount: true })
+      shareAcrossNavigation()
     );
 
     this.cardsRefs = this.fireauth.authState.pipe(
@@ -260,7 +261,7 @@ export class AuthService {
           return of(null);
         }
       }),
-      shareReplay({ bufferSize: 1, refCount: true })
+      shareAcrossNavigation()
     );
     this.employeesRef$ = this.fireauth.authState.pipe(
       switchMap((user) => {
@@ -273,7 +274,7 @@ export class AuthService {
           return of(null);
         }
       }),
-      shareReplay({ bufferSize: 1, refCount: true })
+      shareAcrossNavigation()
     );
 
     // this.managementRef$ = this.fireauth.authState.pipe(

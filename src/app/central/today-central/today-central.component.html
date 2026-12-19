@@ -592,11 +592,11 @@
                 </td>
                 <td *ngIf="auth.isAdmin" class="px-3 py-2">
                   <div class="flex h-10 w-24 items-center justify-center">
-                    <plotly-plot
+                    <app-deferred-plot
                       [data]="getMiniReserveGraph(s.firstName).data"
                       [layout]="getMiniReserveGraph(s.firstName).layout"
                       [config]="getMiniReserveGraph(s.firstName).config"
-                    ></plotly-plot>
+                    ></app-deferred-plot>
                   </div>
                 </td>
                 <td class="px-3 py-2 text-right whitespace-nowrap">
@@ -797,11 +797,11 @@
                 </td>
                 <td class="px-3 py-2">
                   <div class="flex h-10 w-24 items-center justify-center">
-                    <plotly-plot
+                    <app-deferred-plot
                       [data]="getMiniPaymentGraph(s.firstName).data"
                       [layout]="getMiniPaymentGraph(s.firstName).layout"
                       [config]="getMiniPaymentGraph(s.firstName).config"
-                    ></plotly-plot>
+                    ></app-deferred-plot>
                   </div>
                 </td>
                 <td class="px-3 py-2 text-right whitespace-nowrap">
@@ -978,11 +978,11 @@
                 </td>
                 <td class="px-3 py-2">
                   <div class="flex h-10 w-24 items-center justify-center">
-                    <plotly-plot
+                    <app-deferred-plot
                       [data]="getMiniCashFlowPaymentGraph(row.teamId).data"
                       [layout]="getMiniCashFlowPaymentGraph(row.teamId).layout"
                       [config]="getMiniCashFlowPaymentGraph(row.teamId).config"
-                    ></plotly-plot>
+                    ></app-deferred-plot>
                   </div>
                 </td>
                 <td class="px-3 py-2 text-right whitespace-nowrap">
@@ -1620,12 +1620,12 @@
       *ngIf="monthlyReserveGraph.data.length > 0"
       class="rounded-lg border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-800"
     >
-      <plotly-plot
+      <app-deferred-plot
         [data]="monthlyReserveGraph.data"
         [layout]="monthlyReserveGraph.layout"
         [config]="monthlyReserveGraph.config"
         class="w-full"
-      ></plotly-plot>
+      ></app-deferred-plot>
     </div>
     <div
       *ngIf="monthlyReserveGraph.data.length === 0"
@@ -1729,12 +1729,12 @@
       *ngIf="monthlyPaymentGraph.data.length > 0"
       class="rounded-lg border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-800"
     >
-      <plotly-plot
+      <app-deferred-plot
         [data]="monthlyPaymentGraph.data"
         [layout]="monthlyPaymentGraph.layout"
         [config]="monthlyPaymentGraph.config"
         class="w-full"
-      ></plotly-plot>
+      ></app-deferred-plot>
     </div>
     <div
       *ngIf="monthlyPaymentGraph.data.length === 0"

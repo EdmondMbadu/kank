@@ -37,6 +37,39 @@ describe('LandingPageComponent', () => {
     expect(component).toBeTruthy();
   });
 
+  it('submits the role code once even with a second tap during loading', async () => {
+    const signOn = TestBed.inject(PublicAuthService).SignOn as jasmine.Spy;
+    component.email = 'user@example.test';
+    component.password = 'test';
+    component.word = 'audit';
+    await Promise.all([component.SignOn(), component.SignOn()]);
+    expect(signOn).toHaveBeenCalledOnceWith('user@example.test', 'test', 'audit');
+  });
+
+  it('releases the spinner and allows another attempt after a network error', async () => {
+    const alert = spyOn(window, 'alert');
+    const signOn = TestBed.inject(PublicAuthService).SignOn as jasmine.Spy;
+    signOn.and.rejectWith({ code: 'auth/network-request-failed' });
+    component.email = 'user@example.test';
+    component.password = 'test';
+    await component.SignOn();
+    expect(component.isLoading).toBeFalse();
+    expect(alert).toHaveBeenCalledWith(loginErrorMessage({ code: 'auth/network-request-failed' }));
+    signOn.and.resolveTo();
+    await component.SignOn();
+    expect(signOn).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not start a delayed sign-in after leaving the page', async () => {
+    const signOn = TestBed.inject(PublicAuthService).SignOn;
+    component.email = 'user@example.test';
+    component.password = 'test';
+    const pending = component.SignOn();
+    fixture.destroy();
+    await pending;
+    expect(signOn).not.toHaveBeenCalled();
+  });
+
   it('shows a friendly message for a transient Firebase network failure', () => {
     expect(
       loginErrorMessage({ code: 'auth/network-request-failed' })

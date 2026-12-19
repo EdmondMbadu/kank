@@ -1,4 +1,5 @@
-import { Component, OnInit } from '@angular/core';
+import { Subject, takeUntil } from 'rxjs';
+import { OnDestroy, Component, OnInit } from '@angular/core';
 import { AngularFirestore } from '@angular/fire/compat/firestore';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Client } from 'src/app/models/client';
@@ -16,7 +17,14 @@ import {
   templateUrl: './withdraw-savings.component.html',
   styleUrls: ['./withdraw-savings.component.css'],
 })
-export class WithdrawSavingsComponent implements OnInit {
+export class WithdrawSavingsComponent implements OnInit, OnDestroy {
+  private readonly destroy$ = new Subject<void>();
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
+
   id: any = '';
   paymentOtherAmount: boolean = false;
   savingsOtherAmount: boolean = false;
@@ -38,7 +46,7 @@ export class WithdrawSavingsComponent implements OnInit {
   }
 
   retrieveClient(): void {
-    this.auth.getAllClients().subscribe((data: any) => {
+    this.auth.getAllClients().pipe(takeUntil(this.destroy$)).subscribe((data: any) => {
       this.client = data[Number(this.id)];
     });
   }
