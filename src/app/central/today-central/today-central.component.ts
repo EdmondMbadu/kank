@@ -1,6 +1,6 @@
 import { Component, ElementRef, HostListener, OnDestroy, ViewChild } from '@angular/core';
 import { Router } from '@angular/router';
-import { firstValueFrom, forkJoin, from, map, take, timeout } from 'rxjs';
+import { firstValueFrom, forkJoin, from, map, Subject, take, takeUntil, timeout } from 'rxjs';
 import { Client } from 'src/app/models/client';
 import { Employee } from 'src/app/models/employee';
 import { Management } from 'src/app/models/management';
@@ -55,18 +55,18 @@ export class TodayCentralComponent implements OnDestroy {
     private router: Router,
     public auth: AuthService,
     private time: TimeService,
-    private compute: ComputationService,
+    public readonly compute: ComputationService,
     private data: DataService
   ) {}
 
   allUsers: User[] = [];
-  managementInfo?: Management = {};
+  managementInfo?: Management;
+  private readonly destroyed$ = new Subject<void>();
   ngOnInit(): void {
-    this.auth.getManagementInfo().subscribe((data) => {
+    this.auth.getManagementInfo().pipe(takeUntil(this.destroyed$)).subscribe((data) => {
       this.managementInfo = data?.[0] || {};
     });
-    // if (this.auth.isAdmin) {
-    this.auth.getAllUsersInfo().subscribe((data) => {
+    this.auth.getAllUsersInfo().pipe(takeUntil(this.destroyed$)).subscribe((data) => {
       this.allUsers = data;
       this.initalizeInputs();
       if (this.isDailyActivityModalOpen && this.isSiteDailyActivity) {
@@ -77,7 +77,6 @@ export class TodayCentralComponent implements OnDestroy {
       }
       this.loadAuditPaymentPerformance();
     });
-    // }
   }
   tomorrow = this.time.getTomorrowsDateMonthDayYear();
   dailyLending: string = '0';
@@ -244,25 +243,27 @@ export class TodayCentralComponent implements OnDestroy {
     return this.normalizeRevealTime(this.managementInfo?.reserveRevealTimeKinshasa);
   }
 
-  get shouldHideReserveGivenAmounts(): boolean {
-    if (this.auth.isAdmin) return false;
-
-    const selected = this.parseMonthDayYearLabel(this.requestDateCorrectFormat);
+  // The monthly chart must respect today's cutoff even when a past day is selected.
+  get reserveVisibleThrough(): number {
     const now = this.kinshasaNowParts();
-    if (!selected) return true;
+    const today = now.y * 10_000 + now.m * 100 + now.d;
+    // YYYYMM00 on the first morning keeps the current month but excludes every day in it.
+    return this.beforeReserveReveal ? today - 1 : today;
+  }
 
-    const selectedStamp = selected.y * 10_000 + selected.m * 100 + selected.d;
-    const todayStamp = now.y * 10_000 + now.m * 100 + now.d;
-
-    if (selectedStamp < todayStamp) return false;
-    if (selectedStamp > todayStamp) return true;
-
-    const currentMinutes = now.hh * 60 + now.mm;
+  get beforeReserveReveal(): boolean {
+    const now = this.kinshasaNowParts();
     const { hour, minute } = this.parseRevealTime(
       this.managementInfo?.reserveRevealTimeKinshasa
     );
-    const revealMinutes = hour * 60 + minute;
-    return currentMinutes < revealMinutes;
+    return now.hh * 60 + now.mm < hour * 60 + minute;
+  }
+
+  get shouldHideReserveGivenAmounts(): boolean {
+    if (this.auth.isAdmin) return false;
+    const selected = this.parseMonthDayYearLabel(this.requestDateCorrectFormat);
+    if (!selected || !this.managementInfo) return true;
+    return selected.y * 10_000 + selected.m * 100 + selected.d > this.reserveVisibleThrough;
   }
 
   get shouldHideReserveRankingForAudit(): boolean {
@@ -324,6 +325,26 @@ export class TodayCentralComponent implements OnDestroy {
       : 'Total mois';
   }
   initalizeInputs() {
+    this.dailyReserve = this.compute
+      .findTodayTotalResultsGivenField(
+        this.allUsers,
+        'reserve',
+        this.requestDateCorrectFormat
+      )
+      .toString();
+
+    this.dailyReserveDollars = this.compute
+      .convertCongoleseFrancToUsDollars(this.dailyReserve)
+      .toString();
+    this.sortedReserveToday =
+      this.compute.findTodayTotalResultsGivenFieldSortedDescending(
+        this.requestDateCorrectFormat,
+        this.allUsers,
+        'reserve'
+      );
+    // Audit payments use the cached client list and user records directly.
+    if (this.isAuditOnlyTodayCentral) return;
+
     this.dailyLending = this.compute
       .findTodayTotalResultsGivenField(
         this.allUsers,
@@ -346,14 +367,6 @@ export class TodayCentralComponent implements OnDestroy {
         this.requestDateCorrectFormat
       )
       .toString();
-    this.dailyReserve = this.compute
-      .findTodayTotalResultsGivenField(
-        this.allUsers,
-        'reserve',
-        this.requestDateCorrectFormat
-      )
-      .toString();
-
     // Update monthly reserve graph
     this.updateMonthlyReserveGraph();
     // Update monthly payment graph
@@ -421,8 +434,6 @@ export class TodayCentralComponent implements OnDestroy {
       this.dailyMobileMoneyPayment === undefined
         ? '0'
         : this.dailyMobileMoneyPayment;
-    this.dailyReserve =
-      this.dailyReserve === undefined ? '0' : this.dailyReserve;
     this.dailyInvestement =
       this.dailyInvestement === undefined ? '0' : this.dailyInvestement;
     this.dailySaving = this.dailySaving === undefined ? '0' : this.dailySaving;
@@ -433,9 +444,6 @@ export class TodayCentralComponent implements OnDestroy {
     this.dailyFeesReturns =
       this.dailyFeesReturns === undefined ? '0' : this.dailyFeesReturns;
     this.dailyLoss = this.dailyLoss === undefined ? '0' : this.dailyLoss;
-    this.dailyReserveDollars = this.compute
-      .convertCongoleseFrancToUsDollars(this.dailyReserve)
-      .toString();
     this.dailyEntrySortie = (
       Number(this.dailyReserve) - Number(this.dailyInvestement)
     ).toString();
@@ -452,12 +460,6 @@ export class TodayCentralComponent implements OnDestroy {
       .convertCongoleseFrancToUsDollars(this.dailyRequest)
       .toString();
 
-    this.sortedReserveToday =
-      this.compute.findTodayTotalResultsGivenFieldSortedDescending(
-        this.requestDateCorrectFormat,
-        this.allUsers,
-        'reserve'
-      );
     this.sortedPaymentToday =
       this.compute.findTodayTotalResultsGivenFieldSortedDescending(
         this.requestDateCorrectFormat,
@@ -640,6 +642,8 @@ export class TodayCentralComponent implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.destroyed$.next();
+    this.destroyed$.complete();
     this.closeDailyActivityModal();
   }
 
@@ -1729,37 +1733,38 @@ export class TodayCentralComponent implements OnDestroy {
     return { m: parts[0], d: parts[1], y: parts[2] };
   }
 
-  private kinshasaNowParts(): {
-    y: number;
-    m: number;
-    d: number;
-    hh: number;
-    mm: number;
-  } {
-    const formatter = new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Africa/Kinshasa',
-      year: 'numeric',
-      month: 'numeric',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    });
+  private readonly kinshasaClock = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Kinshasa',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  private clockMinute = -1;
+  private clockParts = { y: 0, m: 0, d: 0, hh: 0, mm: 0 };
 
+  private kinshasaNowParts() {
+    const now = new Date();
+    const minute = Math.floor(now.getTime() / 60_000);
+    if (this.clockMinute === minute) return this.clockParts;
+    this.clockMinute = minute;
     const bag: Record<string, string> = {};
-    for (const part of formatter.formatToParts(new Date())) {
+    for (const part of this.kinshasaClock.formatToParts(now)) {
       if (part.type !== 'literal') {
         bag[part.type] = part.value;
       }
     }
 
-    return {
+    this.clockParts = {
       y: Number(bag['year']),
       m: Number(bag['month']),
       d: Number(bag['day']),
       hh: Number(bag['hour']),
       mm: Number(bag['minute']),
     };
+    return this.clockParts;
   }
 
   // Baselines for today/tomorrow (bars = % of max $)
@@ -1872,6 +1877,7 @@ export class TodayCentralComponent implements OnDestroy {
   > = new Map();
 
   onLocationClick(locationName: string) {
+    if (!this.auth.isAdmin) return;
     // Toggle selection: if clicking the same location, deselect it
     if (this.selectedLocation === locationName) {
       this.selectedLocation = null;

@@ -48,6 +48,7 @@ import { AuthService } from 'src/app/services/auth.service';
 import { ComputationService } from 'src/app/shrink/services/computation.service';
 import { DataService } from 'src/app/services/data.service';
 import { TimeService } from 'src/app/services/time.service';
+import { aggregateMonthlyEntrySortie, parseDailyAmount } from '../monthly-entry-sortie';
 import { selectWinnerTeamMembers } from '../winner-team-members';
 
 interface CashFlowMonthTeamTotal {
@@ -2833,7 +2834,7 @@ export class TrackingMonthCentralComponent {
         const year = parts[2];
         if (!month || !year) continue;
 
-        const numericValue = this.sanitizeNumeric(rawValue);
+        const numericValue = parseDailyAmount(rawValue);
         if (!Number.isFinite(numericValue)) continue;
 
         const monthYearKey = `${month}-${year}`;
@@ -2878,67 +2879,14 @@ export class TrackingMonthCentralComponent {
   private aggregateMonthlyEntrySortie(
     selectedLocation: string | null = null
   ): [string[], string[]] {
-    if (!this.allUsers || this.allUsers.length === 0) {
-      return [[], []];
-    }
-
-    const aggregated = new Map<string, { reserve: number; investment: number }>();
-    const usersToProcess = selectedLocation
+    const users = selectedLocation
       ? this.allUsers.filter((user) => user.firstName === selectedLocation)
       : this.allUsers;
-
-    const addField = (field: 'reserve' | 'investments') => {
-      for (const user of usersToProcess) {
-        const dailyData = user[field];
-        if (!dailyData) continue;
-
-        for (const [rawDate, rawValue] of Object.entries(dailyData)) {
-          const parts = rawDate.split('-');
-          if (parts.length < 3) continue;
-
-          const month = parts[0];
-          const year = parts[2];
-          if (!month || !year) continue;
-
-          const numericValue = this.sanitizeNumeric(rawValue);
-          if (!Number.isFinite(numericValue)) continue;
-
-          const monthYearKey = `${month}-${year}`;
-          const current =
-            aggregated.get(monthYearKey) ?? { reserve: 0, investment: 0 };
-
-          if (field === 'reserve') {
-            current.reserve += numericValue;
-          } else {
-            current.investment += numericValue;
-          }
-
-          aggregated.set(monthYearKey, current);
-        }
-      }
-    };
-
-    addField('reserve');
-    addField('investments');
-
-    const sortedEntries = Array.from(aggregated.entries()).sort(
-      ([keyA], [keyB]) => {
-        const [monthA, yearA] = keyA.split('-').map((part) => Number(part));
-        const [monthB, yearB] = keyB.split('-').map((part) => Number(part));
-
-        const dateA = new Date(yearA || 0, (monthA || 1) - 1).getTime();
-        const dateB = new Date(yearB || 0, (monthB || 1) - 1).getTime();
-
-        return dateA - dateB;
-      }
-    );
-
-    const labels = sortedEntries.map(([key]) => key);
-    const values = sortedEntries.map(
-      ([, value]) => (value.reserve - value.investment).toString()
-    );
-
-    return [labels, values];
+    const months = aggregateMonthlyEntrySortie(users);
+    return [
+      months.map(({ monthKey }) => `${monthKey % 100}-${Math.floor(monthKey / 100)}`),
+      months.map(({ balanceFc }) => String(balanceFc)),
+    ];
   }
 
   private sliceForRange<T>(
@@ -2964,18 +2912,6 @@ export class TrackingMonthCentralComponent {
       this.time.monthFrenchNames?.[((monthIndex % 12) + 12) % 12] ??
       month;
     return `${monthName} ${year}`.trim();
-  }
-
-  private sanitizeNumeric(value: unknown): number {
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      return value;
-    }
-    if (typeof value === 'string') {
-      const normalized = value.replace(/[\s,]/g, '');
-      const parsed = parseFloat(normalized);
-      return Number.isFinite(parsed) ? parsed : NaN;
-    }
-    return NaN;
   }
 
   private rangeValueFromKey(key: RangeKey): number {

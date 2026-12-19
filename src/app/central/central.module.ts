@@ -12,6 +12,7 @@ import { TeamRankingMonthComponent } from './team-ranking-month/team-ranking-mon
 import { RankingDetailsComponent } from './team-ranking-month/ranking-details/ranking-details.component';
 import { TodayCardCentralComponent } from './today-card-central/today-card-central.component';
 import { TodayCentralComponent } from './today-central/today-central.component';
+import { AuditProfitChartComponent } from './today-central/audit-profit-chart.component';
 import { TrackingCardMonthCentralComponent } from './tracking-card-month-central/tracking-card-month-central.component';
 import { TrackingCentralComponent } from './tracking-central/tracking-central.component';
 import { TrackingMonthCentralComponent } from './tracking-month-central/tracking-month-central.component';
@@ -29,6 +30,7 @@ import { TrackingMonthCentralComponent } from './tracking-month-central/tracking
     RotationScheduleComponent,
   ],
   imports: [
+    AuditProfitChartComponent,
     PerformanceModeControlComponent,
     RankingDetailsComponent,
     CommonModule,

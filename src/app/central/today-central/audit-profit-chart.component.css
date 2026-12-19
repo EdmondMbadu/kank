@@ -1,0 +1,19 @@
+/* Fit complete months in the scrollable history, starting at the latest month. */
+.history {
+  --visible: 6;
+  width: max(100%, calc(100% * var(--months) / var(--visible)));
+}
+
+@media (min-width: 640px) {
+  .history { --visible: 12; }
+}
+
+@media (min-width: 1024px) {
+  .history { --visible: 18; }
+}
+
+@media (max-width: 639px) {
+  .dense button:nth-last-of-type(even) .month-label {
+    visibility: hidden;
+  }
+}

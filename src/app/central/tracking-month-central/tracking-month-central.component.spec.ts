@@ -66,6 +66,19 @@ describe('TrackingMonthCentralComponent', () => {
       } as any
     );
 
+  it('nets reserves and investments across teams before converting each month to USD', () => {
+    const component = createComponent(true, jasmine.createSpy());
+    component.allUsers = [
+      { reserve: { '1-4-2026': '7500000', '12-20-2025-9-0-0': '8 000 000' } },
+      { investments: { '1-5-2026-12-0-0': '250,000:matériel', '11-2-2025': '10000' } },
+    ];
+    component.setProfitabilityRange('3M');
+    const trace = component.profitabilityGraph.data[0];
+    expect(trace.x).toEqual(['Novembre 2025', 'Décembre 2025', 'Janvier 2026']);
+    expect(trace.customdata).toEqual([-4, 3200, 2900]);
+    expect(trace.y).toEqual([-3004, 200, -100]);
+  });
+
   it('starts the central monthly loaders when initialized as an administrator', () => {
     const component = createComponent(
       true,

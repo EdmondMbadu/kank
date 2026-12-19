@@ -7,7 +7,137 @@ import { AuthService } from '../../services/auth.service';
 import { DataService } from '../../services/data.service';
 import { TimeService } from '../../services/time.service';
 import { ComputationService } from '../../shrink/services/computation.service';
+import { AuditProfitChartComponent } from './audit-profit-chart.component';
 import { TodayCentralComponent } from './today-central.component';
+
+describe('TodayCentralComponent audit profit', () => {
+  let fixture: ComponentFixture<TodayCentralComponent>;
+  let component: TodayCentralComponent;
+  let page: HTMLElement;
+  const now = { y: 2026, m: 1, d: 12, hh: 22, mm: 29 };
+
+  beforeEach(async () => {
+    const users = [
+      {
+        uid: 'a', firstName: 'Alpha',
+        reserve: {
+          ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`${i + 1}-3-2025`, '3500000'])),
+          '1-3-2026-9-0-0': '310000',
+          '1-12-2026': '4000000',
+          '1-13-2026': '9000000',
+        },
+      },
+      {
+        uid: 'b', firstName: 'Beta',
+        investments: { '1-4-2026-14-0-0': '31,001:matériel', '1-12-2026': '1000000' },
+      },
+    ];
+    const auth = {
+      isAdmin: false, isDistributor: true, isAuditTeamViewer: true, currentUser: {},
+      profitabilityThresholdUsd: 3000,
+      getAllUsersInfo: jasmine.createSpy().and.returnValue(of(users)),
+      getManagementInfo: jasmine.createSpy().and.returnValue(of([{ reserveRevealTimeKinshasa: '22:30' }])),
+      getClientsOfAUser: jasmine.createSpy().and.returnValue(of([])),
+    };
+    const compute = Object.assign(Object.create(ComputationService.prototype), {
+      rateFranc: 0.001, computeExpectedPerDate: () => 0,
+    });
+    await TestBed.configureTestingModule({
+      declarations: [TodayCentralComponent],
+      imports: [AuditProfitChartComponent, FormsModule, RouterTestingModule],
+      providers: [
+        { provide: AuthService, useValue: auth },
+        { provide: ComputationService, useValue: compute },
+        { provide: DataService, useValue: { findClientsWithDebts: () => [] } },
+        TimeService,
+      ],
+      schemas: [NO_ERRORS_SCHEMA],
+    }).compileComponents();
+    fixture = TestBed.createComponent(TodayCentralComponent);
+    component = fixture.componentInstance;
+    component.requestDateCorrectFormat = '1-12-2026';
+    page = fixture.nativeElement;
+    spyOn<any>(component, 'kinshasaNowParts').and.returnValue({ ...now });
+  });
+
+  it('shows read-only profit between the two rankings for the audit code only', async () => {
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const headings = Array.from(page.querySelectorAll('h2'), h => h.textContent!.trim());
+    expect(headings).toEqual(['Classement du jour', 'Graphique de profit', 'Performance jour']);
+    const chart = page.querySelector('app-audit-profit-chart')!;
+    expect(chart.querySelector('input')).toBeNull();
+    expect(chart.textContent).toContain('$3,000');
+    expect(chart.textContent).toContain('-$2,721');
+    expect(chart.textContent).toContain('$279');
+    expect(page.textContent).toContain('Alpha');
+
+    const auth = TestBed.inject(AuthService) as any;
+    auth.isAuditTeamViewer = false;
+    fixture.detectChanges();
+    expect(page.querySelector('app-audit-profit-chart')).toBeNull();
+    auth.isAuditTeamViewer = true;
+    auth.isAdmin = true;
+    fixture.detectChanges();
+    expect(page.querySelector('app-audit-profit-chart')).toBeNull();
+  });
+
+  it('keeps all range switches, month details and threshold changes local', () => {
+    const hiddenGraphs = spyOn<any>(component, 'updateMonthlyReserveGraph');
+    fixture.detectChanges();
+    const chart = page.querySelector('app-audit-profit-chart')!;
+    const ranges = chart.querySelectorAll<HTMLButtonElement>('[role=group] button');
+    const bars = () => chart.querySelectorAll<HTMLButtonElement>('button[aria-label]');
+    expect(bars().length).toBe(12);
+    expect(Array.from(ranges, button => button.innerText.trim())).toEqual(['3M', '6M', '9M', '1A', 'Max']);
+    [3, 6, 9, 12, 13].forEach((count, i) => {
+      ranges[i].click();
+      fixture.detectChanges();
+      expect(bars().length).toBe(count);
+    });
+    bars()[0].click();
+    fixture.detectChanges();
+    expect(chart.textContent).toContain('+$500');
+    const auth = TestBed.inject(AuthService) as any;
+    auth.profitabilityThresholdUsd = 2500;
+    fixture.detectChanges();
+    expect(chart.textContent).toContain('$2,500');
+    expect(chart.textContent).toContain('-$2,221');
+    expect(hiddenGraphs).not.toHaveBeenCalled();
+    expect(auth.getAllUsersInfo).toHaveBeenCalledTimes(1);
+    expect(auth.getManagementInfo).toHaveBeenCalledTimes(1);
+    expect(auth.getClientsOfAUser).toHaveBeenCalledTimes(2);
+  });
+
+  it('excludes unrevealed and future entries even when viewing an earlier day', () => {
+    fixture.detectChanges();
+    component.requestDate = '2026-01-03';
+    component.findDailyActivitiesCentralAmount();
+    fixture.detectChanges();
+    const chart = page.querySelector('app-audit-profit-chart')!;
+    expect(component.shouldHideReserveRankingForAudit).toBeFalse();
+    expect(chart.textContent).toContain('-$2,721');
+    expect(chart.textContent).toContain('22:30');
+    (component['kinshasaNowParts'] as jasmine.Spy).and.returnValue({ ...now, mm: 30 });
+    fixture.detectChanges();
+    expect(chart.textContent).toContain('+$279');
+    expect(chart.textContent).toContain('$3,279');
+    expect(chart.textContent).not.toContain('22:30');
+    component.compute.rateFranc = 0.002;
+    fixture.detectChanges();
+    expect(chart.textContent).toContain('$6,558');
+  });
+
+  it('shows history without reporting a loss before the first visible operation of the month', () => {
+    (component['kinshasaNowParts'] as jasmine.Spy).and.returnValue({ ...now, d: 1 });
+    fixture.detectChanges();
+    const chart = page.querySelector('app-audit-profit-chart')!;
+    expect(chart.textContent).toContain('Aucune opération visible ce mois-ci.');
+    expect(chart.textContent).not.toContain('-$3,000');
+    expect(chart.querySelectorAll('button[aria-label]').length).toBe(12);
+  });
+});
 
 describe('TodayCentralComponent management hydration', () => {
   it('accepts the compatibility stream without changing the page contract', () => {
